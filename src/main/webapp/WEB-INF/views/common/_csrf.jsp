@@ -1,1 +1,2 @@
-<%-- Jeton CSRF des formulaires POST : rempli par la tâche « filtres d'encodage et de protection CSRF » (#8). --%>
+<%-- Jeton CSRF : à inclure dans chaque formulaire POST (vérifié par CsrfFilter). --%>
+<input type="hidden" name="_csrf" value="${sessionScope.csrfToken}">

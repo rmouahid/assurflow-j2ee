@@ -59,4 +59,27 @@
     <session-config>
         <session-timeout>30</session-timeout>
     </session-config>
+
+    <!-- Toutes les JSP, fragments inclus compris, sont en UTF-8. -->
+    <jsp-config>
+        <jsp-property-group>
+            <url-pattern>*.jsp</url-pattern>
+            <page-encoding>UTF-8</page-encoding>
+            <trim-directive-whitespaces>true</trim-directive-whitespaces>
+        </jsp-property-group>
+    </jsp-config>
+
+    <error-page>
+        <error-code>403</error-code>
+        <location>/WEB-INF/views/common/erreur-403.jsp</location>
+    </error-page>
+    <error-page>
+        <error-code>404</error-code>
+        <location>/WEB-INF/views/common/erreur-404.jsp</location>
+    </error-page>
+    <!-- Les exceptions non gérées aboutissent aussi ici (statut 500). -->
+    <error-page>
+        <error-code>500</error-code>
+        <location>/WEB-INF/views/common/erreur-500.jsp</location>
+    </error-page>
 </web-app>

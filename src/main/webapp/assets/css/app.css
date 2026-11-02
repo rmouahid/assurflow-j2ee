@@ -1,0 +1,7 @@
+/* Styles propres à AssurFlow, en complément de Bootstrap 5.3. */
+
+/* Libellés du menu sur une seule ligne (« Mes contrats », pas « Mes / contrats »). */
+.navbar .nav-link,
+.navbar .navbar-text {
+    white-space: nowrap;
+}

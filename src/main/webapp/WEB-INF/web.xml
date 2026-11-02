@@ -6,6 +6,56 @@
 
     <display-name>AssurFlow</display-name>
 
+    <!--
+        Filtres, dans l'ordre d'exécution (l'ordre des <filter-mapping> fait foi) :
+        EncodingFilter → EntityManagerFilter → CsrfFilter → AuthFilter.
+        Les filtres pas encore écrits sont prévus en commentaire, à leur place.
+    -->
+
+    <!-- EncodingFilter (tâche « filtres d'encodage et de protection CSRF »)
+    <filter>
+        <filter-name>EncodingFilter</filter-name>
+        <filter-class>com.assurflow.filter.EncodingFilter</filter-class>
+    </filter>
+    <filter-mapping>
+        <filter-name>EncodingFilter</filter-name>
+        <url-pattern>/*</url-pattern>
+    </filter-mapping>
+    -->
+
+    <filter>
+        <filter-name>EntityManagerFilter</filter-name>
+        <filter-class>com.assurflow.filter.EntityManagerFilter</filter-class>
+    </filter>
+    <filter-mapping>
+        <filter-name>EntityManagerFilter</filter-name>
+        <url-pattern>/*</url-pattern>
+    </filter-mapping>
+
+    <!-- CsrfFilter (tâche « filtres d'encodage et de protection CSRF »)
+    <filter>
+        <filter-name>CsrfFilter</filter-name>
+        <filter-class>com.assurflow.filter.CsrfFilter</filter-class>
+    </filter>
+    <filter-mapping>
+        <filter-name>CsrfFilter</filter-name>
+        <url-pattern>/*</url-pattern>
+    </filter-mapping>
+    -->
+
+    <!-- AuthFilter (tâche « filtre d'authentification et de rôle »)
+    <filter>
+        <filter-name>AuthFilter</filter-name>
+        <filter-class>com.assurflow.filter.AuthFilter</filter-class>
+    </filter>
+    <filter-mapping>
+        <filter-name>AuthFilter</filter-name>
+        <url-pattern>/client/*</url-pattern>
+        <url-pattern>/agent/*</url-pattern>
+        <url-pattern>/admin/*</url-pattern>
+    </filter-mapping>
+    -->
+
     <session-config>
         <session-timeout>30</session-timeout>
     </session-config>

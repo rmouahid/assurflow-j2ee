@@ -29,4 +29,15 @@ public class GarantieDao extends HibernateGenericDao<Garantie> {
                 .getResultStream()
                 .findFirst();
     }
+
+    /** Indique si au moins un contrat comporte la garantie {@code garantieId}. */
+    public boolean isUtilisee(Long garantieId) {
+        if (garantieId == null) {
+            return false;
+        }
+        return em().createQuery(
+                        "SELECT COUNT(c) FROM Contrat c JOIN c.garanties g WHERE g.id = :garantieId", Long.class)
+                .setParameter("garantieId", garantieId)
+                .getSingleResult() > 0;
+    }
 }

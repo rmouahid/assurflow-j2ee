@@ -16,9 +16,16 @@ import java.util.List;
  */
 public abstract class BaseServlet extends HttpServlet {
 
-    private static final String FLASH = "flash";
+    /** Attribut de session (puis de requête) du message flash ({@link Flash}). */
+    public static final String FLASH = "flash";
     /** Attribut de session de l'utilisateur connecté ({@link UtilisateurSession}). */
-    static final String UTILISATEUR = "utilisateur";
+    public static final String UTILISATEUR = "utilisateur";
+
+    /**
+     * Attribut de session : page protégée demandée avant la connexion, posée par
+     * {@code AuthFilter} et lue par {@code ConnexionServlet} pour y revenir ensuite.
+     */
+    public static final String APRES_CONNEXION = "apresConnexion";
     private static final String DOSSIER_VUES = "/WEB-INF/views/";
 
     /** Affiche la vue {@code /WEB-INF/views/<vue>.jsp}, avec le message flash en attente. */

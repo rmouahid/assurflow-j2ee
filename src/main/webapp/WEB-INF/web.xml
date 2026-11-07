@@ -9,7 +9,7 @@
     <!--
         Filtres, dans l'ordre d'exécution (l'ordre des <filter-mapping> fait foi) :
         EncodingFilter → EntityManagerFilter → CsrfFilter → AuthFilter.
-        AuthFilter, pas encore écrit, est prévu en commentaire à sa place.
+        AuthFilter ne protège que les espaces /client, /agent et /admin.
     -->
 
     <filter>
@@ -39,7 +39,6 @@
         <url-pattern>/*</url-pattern>
     </filter-mapping>
 
-    <!-- AuthFilter (tâche « filtre d'authentification et de rôle »)
     <filter>
         <filter-name>AuthFilter</filter-name>
         <filter-class>com.assurflow.filter.AuthFilter</filter-class>
@@ -50,7 +49,6 @@
         <url-pattern>/agent/*</url-pattern>
         <url-pattern>/admin/*</url-pattern>
     </filter-mapping>
-    -->
 
     <session-config>
         <session-timeout>30</session-timeout>

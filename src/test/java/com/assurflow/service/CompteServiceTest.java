@@ -3,6 +3,7 @@ package com.assurflow.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -21,6 +22,7 @@ import com.assurflow.util.JpaUtil;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import java.time.LocalDate;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -98,5 +100,79 @@ class CompteServiceTest {
     @Test
     void normaliserEmail() {
         assertEquals("a@b.fr", CompteService.normaliserEmail("  A@B.FR "));
+    }
+
+    private static Utilisateur compte(boolean actif, Role role) {
+        Utilisateur utilisateur = new Utilisateur();
+        utilisateur.setId(7L);
+        utilisateur.setEmail("jean@mail.fr");
+        utilisateur.setMotDePasseHash(BCrypt.hashpw("secret123", BCrypt.gensalt(4)));
+        utilisateur.setRole(role);
+        utilisateur.setActif(actif);
+        return utilisateur;
+    }
+
+    @Test
+    void authentifierRenvoieLUtilisateurQuandLesIdentifiantsSontBons() {
+        Utilisateur utilisateur = compte(true, Role.AGENT);
+        when(utilisateurDao.findByEmail("Jean@Mail.fr")).thenReturn(Optional.of(utilisateur));
+
+        assertSame(utilisateur, service.authentifier("Jean@Mail.fr", "secret123"));
+    }
+
+    @Test
+    void unEmailInconnuEtUnMauvaisMotDePasseDonnentExactementLeMemeMessage() {
+        when(utilisateurDao.findByEmail("inconnu@mail.fr")).thenReturn(Optional.empty());
+        when(utilisateurDao.findByEmail("jean@mail.fr")).thenReturn(Optional.of(compte(true, Role.CLIENT)));
+
+        RegleMetierException inconnu = assertThrows(RegleMetierException.class,
+                () -> service.authentifier("inconnu@mail.fr", "secret123"));
+        RegleMetierException faux = assertThrows(RegleMetierException.class,
+                () -> service.authentifier("jean@mail.fr", "mauvais"));
+
+        assertEquals("E-mail ou mot de passe incorrect.", inconnu.getMessage());
+        assertEquals(inconnu.getMessage(), faux.getMessage());
+    }
+
+    @Test
+    void unMotDePasseAbsentEstUnMauvaisMotDePasse() {
+        when(utilisateurDao.findByEmail("jean@mail.fr")).thenReturn(Optional.of(compte(true, Role.CLIENT)));
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.authentifier("jean@mail.fr", null));
+
+        assertEquals("E-mail ou mot de passe incorrect.", erreur.getMessage());
+    }
+
+    @Test
+    void unCompteDesactiveAvecLeBonMotDePasseEstRefuseAvecUnMessageDedie() {
+        when(utilisateurDao.findByEmail("jean@mail.fr")).thenReturn(Optional.of(compte(false, Role.CLIENT)));
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.authentifier("jean@mail.fr", "secret123"));
+
+        assertEquals("Ce compte est désactivé.", erreur.getMessage());
+    }
+
+    @Test
+    void unCompteDesactiveAvecUnMauvaisMotDePasseNeRevelePasQuIlEstDesactive() {
+        when(utilisateurDao.findByEmail("jean@mail.fr")).thenReturn(Optional.of(compte(false, Role.CLIENT)));
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.authentifier("jean@mail.fr", "mauvais"));
+
+        assertEquals("E-mail ou mot de passe incorrect.", erreur.getMessage());
+    }
+
+    @Test
+    void clientIdDeRenvoieLeProfilDUnClientEtRienPourUnAgent() {
+        Client profil = new Client();
+        profil.setId(42L);
+        when(clientDao.findByUtilisateurId(7L)).thenReturn(Optional.of(profil));
+
+        assertEquals(42L, service.clientIdDe(compte(true, Role.CLIENT)));
+        assertNull(service.clientIdDe(compte(true, Role.AGENT)));
+        assertNull(service.clientIdDe(compte(true, Role.ADMIN)));
+        verify(clientDao).findByUtilisateurId(7L);
     }
 }

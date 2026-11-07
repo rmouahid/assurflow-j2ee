@@ -17,7 +17,8 @@ import java.util.List;
 public abstract class BaseServlet extends HttpServlet {
 
     private static final String FLASH = "flash";
-    private static final String UTILISATEUR = "utilisateur";
+    /** Attribut de session de l'utilisateur connecté ({@link UtilisateurSession}). */
+    static final String UTILISATEUR = "utilisateur";
     private static final String DOSSIER_VUES = "/WEB-INF/views/";
 
     /** Affiche la vue {@code /WEB-INF/views/<vue>.jsp}, avec le message flash en attente. */

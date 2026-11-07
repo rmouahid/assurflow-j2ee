@@ -24,9 +24,6 @@ public class ConnexionServlet extends BaseServlet {
 
     private static final String VUE = "common/connexion";
 
-    /** Attribut de session posé par le filtre d'authentification : la page demandée avant la connexion. */
-    static final String APRES_CONNEXION = "apresConnexion";
-
     /** Clé de l'erreur qui concerne le formulaire entier et non un champ. */
     static final String ERREUR_FORMULAIRE = "formulaire";
 

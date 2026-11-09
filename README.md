@@ -12,8 +12,17 @@ Apache Tomcat 10.1, Bootstrap 5, Chart.js.
 La version Spring Boot vit dans le dépôt
 [assurflow-spring](https://github.com/rmouahid/assurflow-spring).
 
-> **Projet en construction.** Les instructions de lancement, les captures et
-> les comptes de démo arriveront avec le socle technique.
+> **Projet en construction.** Les captures d'écran arriveront en fin de projet.
+
+## Lancer l'application
+
+Deux possibilités :
+
+- **Avec Docker** : une seule commande, rien d'autre à installer. C'est le plus simple.
+- **Sans Docker** : avec Tomcat et PostgreSQL installés sur la machine.
+
+Dans les deux cas, les [comptes de démo](#comptes-de-démo) sont créés au premier démarrage.
+L'adresse change : <http://localhost:8080/> avec Docker, <http://localhost:8080/assurflow/> sans Docker.
 
 ## Lancer avec Docker
 
@@ -33,9 +42,147 @@ Le premier lancement télécharge les images et compile l'application : comptez 
 Quand les logs indiquent que Tomcat a démarré (`Server startup in …`), ouvrir
 <http://localhost:8080/>.
 
-### Comptes de démo
+Les comptes pour se connecter sont dans la section [Comptes de démo](#comptes-de-démo).
 
-Ils sont créés au premier démarrage, sur une base vide.
+### Arrêter, relancer, remettre à zéro
+
+| Commande | Effet |
+|---|---|
+| `docker compose down` | Arrête et supprime les conteneurs ; la base et les fichiers déposés sont conservés. |
+| `docker compose up` | Relance l'application avec les données conservées. |
+| `docker compose up --build` | Reconstruit l'application après une modification du code. |
+| `docker compose down -v` | Supprime aussi la base et les fichiers déposés : au prochain `up`, tout repart de zéro, avec les comptes de démo. |
+
+## Lancer sans Docker
+
+### Prérequis
+
+| Outil | Version | Téléchargement |
+|---|---|---|
+| JDK | 21 | <https://adoptium.net/temurin/releases/?version=21> |
+| Maven | 3.9 | <https://maven.apache.org/download.cgi> |
+| PostgreSQL | 16 | <https://www.postgresql.org/download/> |
+| Apache Tomcat | 10.1 (archive « Core », zip ou tar.gz) | <https://tomcat.apache.org/download-10.cgi> |
+
+Pour vérifier les versions installées :
+
+```bash
+java -version
+mvn -version
+psql --version
+```
+
+Tomcat 9 ne convient pas (voir [Problèmes fréquents](#problèmes-fréquents)).
+
+### Base de données
+
+Ouvrir `psql` avec le compte administrateur de PostgreSQL :
+
+| Système | Commande |
+|---|---|
+| Linux | `sudo -u postgres psql` |
+| macOS (Homebrew) | `psql postgres` |
+| Windows | « SQL Shell (psql) » du menu Démarrer, ou `psql -U postgres` |
+
+Puis créer l'utilisateur et la base, dont il est propriétaire :
+
+```sql
+CREATE USER assurflow WITH PASSWORD 'assurflow';
+CREATE DATABASE assurflow OWNER assurflow;
+```
+
+Quitter avec `\q`. Il n'y a rien d'autre à créer : les tables et les comptes de démo sont
+ajoutés automatiquement au premier démarrage de l'application.
+
+PostgreSQL doit écouter sur `localhost`, port `5432` (réglage par défaut).
+
+### Configuration
+
+L'application lit sa configuration dans des variables d'environnement :
+
+| Variable | Rôle | Valeur par défaut |
+|---|---|---|
+| `DB_URL` | Adresse de la base | `jdbc:postgresql://localhost:5432/assurflow` |
+| `DB_USER` | Utilisateur de la base | `assurflow` |
+| `DB_PASSWORD` | Mot de passe de la base | `assurflow` |
+| `UPLOAD_DIR` | Dossier des pièces justificatives (chemin absolu conseillé) | `./uploads` |
+| `AI_API_KEY` | Clé du fournisseur d'IA ; sans clé, l'assistant affiche « non configuré » | vide |
+| `AI_MODEL` | Modèle d'IA utilisé | vide |
+
+**Avec la base créée comme ci-dessus, il n'y a rien à configurer** : les valeurs par défaut suffisent.
+
+Le fichier `.env.example` liste ces variables. Tomcat ne lit pas de fichier `.env` : celui-ci ne sert
+qu'à Docker Compose. Pour changer une valeur sans Docker, la fournir à Tomcat de l'une de ces façons,
+puis le redémarrer.
+
+**Linux et macOS** : créer le fichier `bin/setenv.sh` dans le dossier de Tomcat (il n'existe pas
+par défaut ; il n'a pas besoin d'être exécutable) :
+
+```bash
+export DB_URL="jdbc:postgresql://localhost:5432/assurflow"
+export DB_USER="assurflow"
+export DB_PASSWORD="assurflow"
+export UPLOAD_DIR="/chemin/absolu/vers/uploads"
+```
+
+**Windows** : créer le fichier `bin\setenv.bat` dans le dossier de Tomcat :
+
+```bat
+set "DB_URL=jdbc:postgresql://localhost:5432/assurflow"
+set "DB_USER=assurflow"
+set "DB_PASSWORD=assurflow"
+set "UPLOAD_DIR=C:\assurflow\uploads"
+```
+
+`setenv.bat` n'est pas lu si Tomcat est installé comme service Windows. Dans ce cas, ouvrir la
+configuration du service (`tomcat10w.exe`, onglet « Java ») et ajouter une ligne par variable dans
+« Java Options » : `-DDB_URL=jdbc:postgresql://localhost:5432/assurflow`, `-DDB_USER=assurflow`, etc.
+(l'application accepte aussi ses réglages sous forme de propriétés Java).
+
+**IntelliJ IDEA Ultimate** (l'édition Community n'intègre pas Tomcat : avec elle, suivre les étapes
+ci-dessous, « Lancer ») :
+
+1. `Run` > `Edit Configurations…` > `+` > `Tomcat Server` > `Local`.
+2. Onglet `Server` : choisir le dossier d'installation de Tomcat 10.1 et, dans
+   `Environment variables`, ajouter les variables à modifier.
+3. Onglet `Deployment` : `+` > `Artifact…` > l'artefact `war exploded` du projet, avec
+   `Application context` réglé sur `/assurflow`.
+4. Lancer la configuration, puis ouvrir <http://localhost:8080/assurflow/>.
+
+### Lancer
+
+À la racine du projet, construire l'application (compilation et tests ; la première fois, Maven
+télécharge les dépendances) :
+
+```bash
+mvn -B package
+```
+
+Copier le fichier produit dans le dossier `webapps` de Tomcat, puis démarrer Tomcat :
+
+```bash
+# Linux et macOS
+cp target/assurflow.war /chemin/vers/tomcat/webapps/
+/chemin/vers/tomcat/bin/startup.sh
+```
+
+```bat
+rem Windows
+copy target\assurflow.war C:\chemin\vers\tomcat\webapps\
+C:\chemin\vers\tomcat\bin\startup.bat
+```
+
+Ouvrir <http://localhost:8080/assurflow/>. Le nom du fichier fixe l'adresse : `assurflow.war` donne
+`/assurflow/`. Au premier démarrage, les logs de Tomcat (`logs/catalina.out`) indiquent
+`Migrations appliquées : 7`.
+
+Pour arrêter Tomcat : `bin/shutdown.sh` (ou `bin\shutdown.bat`). Après une modification du code,
+reconstruire avec `mvn -B package` et recopier le fichier `assurflow.war` : Tomcat redéploie
+l'application tout seul.
+
+## Comptes de démo
+
+Ils sont créés automatiquement au premier démarrage, sur une base vide (avec ou sans Docker).
 
 | E-mail | Mot de passe | Rôle | Prénom Nom |
 |---|---|---|---|
@@ -46,14 +193,53 @@ Ils sont créés au premier démarrage, sur une base vide.
 | `client2@assurflow.fr` | `Client123!` | Client | Emma Garcia |
 | `client3@assurflow.fr` | `Client123!` | Client | Farid Benali |
 
-### Arrêter, relancer, remettre à zéro
+## Problèmes fréquents
 
-| Commande | Effet |
+### Tomcat a démarré mais la page répond 404
+
+Tomcat affiche « Server startup » même quand l'application n'a pas pu démarrer. Lire les logs
+(`logs/catalina.out`, ou `docker compose logs app` avec Docker). Si vous y trouvez
+
+```text
+Démarrage impossible : base de données jdbc:postgresql://localhost:5432/assurflow injoignable ou schéma invalide
+```
+
+la base est injoignable. Vérifier que PostgreSQL est démarré, que l'utilisateur et la base ont été
+créés (voir [Base de données](#base-de-données)) et que `DB_URL`, `DB_USER` et `DB_PASSWORD`
+correspondent à ces valeurs. Corriger, puis redémarrer Tomcat.
+
+### Le port 8080 est déjà utilisé
+
+Tomcat (ou Docker) ne démarre pas et les logs contiennent
+
+```text
+Failed to initialize component [Connector["http-nio-8080"]]
+Caused by: java.net.BindException: Address already in use
+```
+
+Trouver le programme qui occupe le port, puis l'arrêter :
+
+| Système | Commande |
 |---|---|
-| `docker compose down` | Arrête et supprime les conteneurs ; la base et les fichiers déposés sont conservés. |
-| `docker compose up` | Relance l'application avec les données conservées. |
-| `docker compose up --build` | Reconstruit l'application après une modification du code. |
-| `docker compose down -v` | Supprime aussi la base et les fichiers déposés : au prochain `up`, tout repart de zéro, avec les comptes de démo. |
+| Linux | `ss -ltnp \| grep 8080` |
+| macOS | `lsof -i :8080` |
+| Windows | `netstat -ano \| findstr :8080` |
+
+Sinon, changer le port : dans `conf/server.xml` de Tomcat (`<Connector port="8080" …>`), ou avec
+Docker dans `docker-compose.yml` (remplacer `"8080:8080"` par `"8081:8080"`, par exemple). L'adresse
+d'ouverture change en conséquence.
+
+### `javax` ou `jakarta` : Tomcat 9 ne convient pas
+
+L'application utilise l'API `jakarta.*` (Servlet 6), disponible à partir de Tomcat 10. Sur Tomcat 9,
+qui utilise encore `javax.*`, elle ne démarre pas : les logs contiennent
+
+```text
+One or more Filters failed to start
+Context [/assurflow] startup failed due to previous errors
+```
+
+et la page répond 404. Installer Tomcat 10.1.
 
 ## Documentation
 

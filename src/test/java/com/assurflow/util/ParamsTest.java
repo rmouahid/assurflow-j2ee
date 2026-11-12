@@ -2,6 +2,7 @@ package com.assurflow.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -68,5 +69,34 @@ class ParamsTest {
     @ValueSource(strings = {"02/11/2026", "2026-02-30", "2026-13-01", "demain"})
     void dateInvalide(String brut) {
         assertNull(Params.date(brut));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "   ", "abc", "-1", "-100", "2.5", "1e3", "99999999999999999999"})
+    void pageAbsenteNegativeOuInvalideDonneLaPremierePage(String brut) {
+        assertEquals(0, Params.page(brut));
+    }
+
+    @Test
+    void pageValideCommenceA0() {
+        assertEquals(0, Params.page("0"));
+        assertEquals(3, Params.page("3"));
+        assertEquals(4, Params.page(" 4 "));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1000001", "2147483647", "2147483648", "9999999999"})
+    void pageTropGrandeEstPlafonnee(String brut) {
+        assertEquals(Params.PAGE_MAX, Params.page(brut));
+    }
+
+    @Test
+    void laPageMaximaleDonneUnDecalageQuiTientDansUnEntier() {
+        // page * taille est calculé en entiers par le DAO générique : il ne doit jamais déborder.
+        long decalage = (long) Params.PAGE_MAX * Page.TAILLE;
+
+        assertEquals(Params.PAGE_MAX, Params.page(String.valueOf(Params.PAGE_MAX)));
+        assertTrue(decalage <= Integer.MAX_VALUE);
     }
 }

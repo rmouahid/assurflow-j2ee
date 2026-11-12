@@ -6,14 +6,15 @@ import com.assurflow.model.Client;
 import com.assurflow.model.Role;
 import com.assurflow.model.Utilisateur;
 import com.assurflow.service.dto.InscriptionDemande;
+import com.assurflow.service.dto.ProfilDemande;
 import com.assurflow.util.Tx;
 import java.util.Locale;
 import java.util.Optional;
 import org.mindrot.jbcrypt.BCrypt;
 
 /**
- * Comptes utilisateurs : inscription d'un client et authentification. Le mot de
- * passe n'est jamais enregistré en clair, seulement son hash BCrypt.
+ * Comptes utilisateurs : inscription et profil d'un client, authentification. Le mot
+ * de passe n'est jamais enregistré en clair, seulement son hash BCrypt.
  */
 public class CompteService {
 
@@ -69,7 +70,7 @@ public class CompteService {
             utilisateur.setMotDePasseHash(BCrypt.hashpw(d.motDePasse(), BCrypt.gensalt(COUT_BCRYPT)));
             utilisateur.setNom(d.nom().trim());
             utilisateur.setPrenom(d.prenom().trim());
-            utilisateur.setTelephone(d.telephone() == null || d.telephone().isBlank() ? null : d.telephone().trim());
+            utilisateur.setTelephone(telephoneOuNull(d.telephone()));
             utilisateur.setRole(Role.CLIENT);
             utilisateur.setActif(true);
             utilisateurDao.save(utilisateur);
@@ -113,6 +114,42 @@ public class CompteService {
             return null;
         }
         return clientDao.findByUtilisateurId(utilisateur.getId()).map(Client::getId).orElse(null);
+    }
+
+    /** Renvoie le profil du client d'identifiant {@code clientId}, avec son utilisateur accessible. */
+    public Optional<Client> profilDuClient(Long clientId) {
+        return clientDao.findById(clientId);
+    }
+
+    /**
+     * Met à jour les informations personnelles d'un client : nom, prénom et téléphone de son
+     * compte, adresse, code postal, ville et date de naissance de son profil. <b>L'e-mail, le mot
+     * de passe, le rôle et le numéro client ne changent jamais ici.</b> La demande doit avoir été validée.
+     *
+     * @param clientId identifiant du client, pris dans la session et jamais dans la requête
+     * @return le client mis à jour
+     * @throws RegleMetierException si le client n'existe pas
+     */
+    public Client modifierProfil(Long clientId, ProfilDemande d) {
+        return Tx.call(em -> {
+            Client client = clientDao.findById(clientId)
+                    .orElseThrow(() -> new RegleMetierException("Profil client introuvable."));
+            Utilisateur utilisateur = client.getUtilisateur();
+            utilisateur.setNom(d.nom().trim());
+            utilisateur.setPrenom(d.prenom().trim());
+            utilisateur.setTelephone(telephoneOuNull(d.telephone()));
+            client.setAdresse(d.adresse().trim());
+            client.setCodePostal(d.codePostal().trim());
+            client.setVille(d.ville().trim());
+            client.setDateNaissance(d.dateNaissance());
+            utilisateurDao.save(utilisateur);
+            return clientDao.save(client);
+        });
+    }
+
+    /** Téléphone sans espaces autour ; vide devient {@code null}. */
+    private static String telephoneOuNull(String telephone) {
+        return telephone == null || telephone.isBlank() ? null : telephone.trim();
     }
 
     /** E-mail enregistré en minuscules et sans espaces. */

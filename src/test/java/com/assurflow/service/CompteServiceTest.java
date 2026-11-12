@@ -18,6 +18,7 @@ import com.assurflow.model.Client;
 import com.assurflow.model.Role;
 import com.assurflow.model.Utilisateur;
 import com.assurflow.service.dto.InscriptionDemande;
+import com.assurflow.service.dto.ProfilDemande;
 import com.assurflow.util.JpaUtil;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
@@ -162,6 +163,90 @@ class CompteServiceTest {
                 () -> service.authentifier("jean@mail.fr", "mauvais"));
 
         assertEquals("E-mail ou mot de passe incorrect.", erreur.getMessage());
+    }
+
+    /** Client existant : un compte {@code jean@mail.fr} et son profil. */
+    private Client clientExistant() {
+        Utilisateur utilisateur = compte(true, Role.CLIENT);
+        utilisateur.setNom("Dupont");
+        utilisateur.setPrenom("Jean");
+        utilisateur.setTelephone("0600000000");
+        Client client = new Client();
+        client.setId(42L);
+        client.setUtilisateur(utilisateur);
+        client.setNumeroClient("CLI-000001");
+        client.setAdresse("1 rue de la Paix");
+        client.setCodePostal("95000");
+        client.setVille("Cergy");
+        client.setDateNaissance(LocalDate.of(2000, 1, 15));
+        when(clientDao.findById(42L)).thenReturn(Optional.of(client));
+        return client;
+    }
+
+    @Test
+    void modifierProfilMetAJourLesInformationsPersonnellesSansEspacesAutour() {
+        Client client = clientExistant();
+
+        Client modifie = service.modifierProfil(42L, new ProfilDemande(
+                " Martin ", " Paul ", " 07 11 22 33 44 ", " 8 avenue Foch ", " 69003 ", " Lyon ",
+                LocalDate.of(1990, 3, 4)));
+
+        assertSame(client, modifie);
+        assertEquals("Martin", client.getUtilisateur().getNom());
+        assertEquals("Paul", client.getUtilisateur().getPrenom());
+        assertEquals("07 11 22 33 44", client.getUtilisateur().getTelephone());
+        assertEquals("8 avenue Foch", client.getAdresse());
+        assertEquals("69003", client.getCodePostal());
+        assertEquals("Lyon", client.getVille());
+        assertEquals(LocalDate.of(1990, 3, 4), client.getDateNaissance());
+        verify(tx).commit();
+    }
+
+    @Test
+    void modifierProfilNeChangeNiLEmailNiLeMotDePasseNiLeRoleNiLeNumeroClient() {
+        Client client = clientExistant();
+        String hash = client.getUtilisateur().getMotDePasseHash();
+
+        service.modifierProfil(42L, new ProfilDemande("Martin", "Paul", null, "8 avenue Foch", "69003", "Lyon",
+                LocalDate.of(1990, 3, 4)));
+
+        assertEquals("jean@mail.fr", client.getUtilisateur().getEmail());
+        assertEquals(hash, client.getUtilisateur().getMotDePasseHash());
+        assertEquals(Role.CLIENT, client.getUtilisateur().getRole());
+        assertTrue(client.getUtilisateur().isActif());
+        assertEquals("CLI-000001", client.getNumeroClient());
+    }
+
+    @Test
+    void modifierProfilEffaceLeTelephoneQuandIlEstVide() {
+        Client client = clientExistant();
+
+        service.modifierProfil(42L, new ProfilDemande("Dupont", "Jean", "   ", "1 rue de la Paix", "95000",
+                "Cergy", LocalDate.of(2000, 1, 15)));
+
+        assertNull(client.getUtilisateur().getTelephone());
+    }
+
+    @Test
+    void modifierProfilRefuseUnClientInconnuEtNEnregistreRien() {
+        when(clientDao.findById(99L)).thenReturn(Optional.empty());
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.modifierProfil(99L, new ProfilDemande("Martin", "Paul", null, "8 avenue Foch",
+                        "69003", "Lyon", LocalDate.of(1990, 3, 4))));
+
+        assertEquals("Profil client introuvable.", erreur.getMessage());
+        verify(utilisateurDao, never()).save(any());
+        verify(tx, never()).commit();
+    }
+
+    @Test
+    void profilDuClientInterrogeLeDao() {
+        Client client = clientExistant();
+
+        assertSame(client, service.profilDuClient(42L).orElseThrow());
+        when(clientDao.findById(1L)).thenReturn(Optional.empty());
+        assertTrue(service.profilDuClient(1L).isEmpty());
     }
 
     @Test

@@ -58,32 +58,44 @@ public class InscriptionValidator {
             erreurs.put("confirmation", CONFIRMATION);
         }
 
-        if (vide(d.nom()) || d.nom().length() > 100) {
+        validerIdentiteEtAdresse(erreurs, d.nom(), d.prenom(), d.telephone(), d.adresse(),
+                d.codePostal(), d.ville(), d.dateNaissance(), aujourdhui);
+        return erreurs;
+    }
+
+    /**
+     * Règles de l'identité et de l'adresse, communes à l'inscription et à « Mon profil »
+     * ({@code ProfilValidator}) : mêmes champs, mêmes messages. Ajoute les erreurs à
+     * {@code erreurs} dans l'ordre du formulaire : nom, prénom, téléphone, adresse, code
+     * postal, ville, date de naissance.
+     */
+    static void validerIdentiteEtAdresse(Map<String, String> erreurs, String nom, String prenom,
+                                         String telephone, String adresse, String codePostal,
+                                         String ville, LocalDate naissance, LocalDate aujourdhui) {
+        if (vide(nom) || nom.length() > 100) {
             erreurs.put("nom", NOM);
         }
-        if (vide(d.prenom()) || d.prenom().length() > 100) {
+        if (vide(prenom) || prenom.length() > 100) {
             erreurs.put("prenom", PRENOM);
         }
-        if (!vide(d.telephone()) && !FORMAT_TELEPHONE.matcher(d.telephone()).matches()) {
+        if (!vide(telephone) && !FORMAT_TELEPHONE.matcher(telephone).matches()) {
             erreurs.put("telephone", TELEPHONE);
         }
-        if (vide(d.adresse()) || d.adresse().length() > 255) {
+        if (vide(adresse) || adresse.length() > 255) {
             erreurs.put("adresse", ADRESSE);
         }
-        if (d.codePostal() == null || !FORMAT_CODE_POSTAL.matcher(d.codePostal()).matches()) {
+        if (codePostal == null || !FORMAT_CODE_POSTAL.matcher(codePostal).matches()) {
             erreurs.put("codePostal", CODE_POSTAL);
         }
-        if (vide(d.ville()) || d.ville().length() > 100) {
+        if (vide(ville) || ville.length() > 100) {
             erreurs.put("ville", VILLE);
         }
 
-        LocalDate naissance = d.dateNaissance();
         if (naissance == null || naissance.isAfter(aujourdhui)) {
             erreurs.put("dateNaissance", DATE_NAISSANCE);
         } else if (naissance.plusYears(18).isAfter(aujourdhui)) {
             erreurs.put("dateNaissance", MAJEUR);
         }
-        return erreurs;
     }
 
     private static boolean vide(String valeur) {

@@ -226,4 +226,23 @@ class ContratServiceTest {
         ContratDemande d = new ContratDemande(5L, 1L, Set.of(10L), DEBUT, null, null);
         refuse(d, null, ContratService.FREQUENCE_OBLIGATOIRE);
     }
+
+    @Test
+    void estimerPrimeCalculeSansRienEnregistrer() {
+        assertEquals(new BigDecimal("375.50"), service.estimerPrime(1L, Set.of(10L, 11L)));
+        verify(contratDao, never()).save(any());
+        verify(contratDao, never()).nextNumero();
+    }
+
+    @Test
+    void estimerPrimeAppliqueLesMemesReglesQueLaCreation() {
+        RegleMetierException autreType = assertThrows(RegleMetierException.class,
+                () -> service.estimerPrime(1L, Set.of(10L, 12L)));
+        assertEquals(ContratService.GARANTIE_INDISPONIBLE, autreType.getMessage());
+
+        auto.setActif(false);
+        RegleMetierException typeInactif = assertThrows(RegleMetierException.class,
+                () -> service.estimerPrime(1L, Set.of(10L)));
+        assertEquals(ContratService.TYPE_INDISPONIBLE, typeInactif.getMessage());
+    }
 }

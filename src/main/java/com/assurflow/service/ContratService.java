@@ -82,9 +82,7 @@ public class ContratService {
                     .orElseThrow(() -> new RegleMetierException(CLIENT_INTROUVABLE));
             Utilisateur agent = agentId == null ? null : utilisateurDao.findById(agentId)
                     .orElseThrow(() -> new RegleMetierException(AGENT_INTROUVABLE));
-            TypeAssurance type = typeAssuranceDao.findAvecGaranties(d.typeAssuranceId())
-                    .filter(TypeAssurance::isActif)
-                    .orElseThrow(() -> new RegleMetierException(TYPE_INDISPONIBLE));
+            TypeAssurance type = typeDisponible(d.typeAssuranceId());
             Set<Garantie> garanties = garantiesChoisies(d.garantieIds(), type);
             if (d.frequencePaiement() == null) {
                 throw new RegleMetierException(FREQUENCE_OBLIGATOIRE);
@@ -104,6 +102,25 @@ public class ContratService {
             contrat.setStatut(StatutContrat.EN_ATTENTE);
             return contratDao.save(contrat);
         });
+    }
+
+    /**
+     * Prime annuelle qu'aurait le contrat, affichée avant que le client confirme sa
+     * demande. Mêmes règles que {@link #creer} pour le type et les garanties ;
+     * rien n'est enregistré.
+     *
+     * @throws RegleMetierException si le type n'est pas disponible ou si une garantie est refusée
+     */
+    public BigDecimal estimerPrime(Long typeAssuranceId, Set<Long> garantieIds) {
+        TypeAssurance type = typeDisponible(typeAssuranceId);
+        return calculerPrime(type, garantiesChoisies(garantieIds, type));
+    }
+
+    /** Type actif, avec ses garanties disponibles chargées. */
+    private TypeAssurance typeDisponible(Long id) {
+        return typeAssuranceDao.findAvecGaranties(id)
+                .filter(TypeAssurance::isActif)
+                .orElseThrow(() -> new RegleMetierException(TYPE_INDISPONIBLE));
     }
 
     /** Au moins une garantie ; chacune existe, est active et fait partie des garanties du type. */

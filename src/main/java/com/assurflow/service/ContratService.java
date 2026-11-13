@@ -17,10 +17,13 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
- * Contrats : calcul de la prime et création d'un contrat {@code EN_ATTENTE}.
+ * Contrats : calcul de la prime, création d'un contrat {@code EN_ATTENTE} et
+ * consultation par le client.
  * Les règles valent pour la demande du client comme pour la création par un
  * agent ; elles ne sont écrites qu'ici (document de conception, section 7.2).
  */
@@ -35,6 +38,9 @@ public class ContratService {
     static final String DATE_DEBUT_OBLIGATOIRE = "La date de début est obligatoire.";
     static final String DATE_FIN_AVANT_DEBUT = "La date de fin doit être après la date de début.";
     static final String DATE_DEBUT_PASSEE = "La date de début ne peut pas être dans le passé.";
+
+    /** Un contrat actif devient renouvelable à moins de 60 jours de sa fin (conception, 7.2). */
+    public static final int DELAI_RENOUVELLEMENT_JOURS = 60;
 
     private final ContratDao contratDao;
     private final ClientDao clientDao;
@@ -114,6 +120,33 @@ public class ContratService {
     public BigDecimal estimerPrime(Long typeAssuranceId, Set<Long> garantieIds) {
         TypeAssurance type = typeDisponible(typeAssuranceId);
         return calculerPrime(type, garantiesChoisies(garantieIds, type));
+    }
+
+    /** Contrats du client {@code clientId}, du plus récent au plus ancien. */
+    public List<Contrat> contratsDuClient(Long clientId) {
+        return contratDao.findByClient(clientId);
+    }
+
+    /**
+     * Contrat {@code contratId}, avec son type et ses garanties, seulement s'il
+     * appartient au client {@code clientId}. Vide sinon : le contrat d'un autre
+     * client est traité comme inexistant (404, document de conception 5.3).
+     */
+    public Optional<Contrat> contratDuClient(Long contratId, Long clientId) {
+        if (clientId == null) {
+            return Optional.empty();
+        }
+        return contratDao.findDetail(contratId)
+                .filter(c -> clientId.equals(c.getClient().getId()));
+    }
+
+    /**
+     * Indique si le contrat peut être renouvelé : {@code ACTIF} et à moins de
+     * {@value #DELAI_RENOUVELLEMENT_JOURS} jours de sa date de fin.
+     */
+    public boolean estRenouvelable(Contrat contrat, LocalDate aujourdhui) {
+        return contrat.getStatut() == StatutContrat.ACTIF
+                && !contrat.getDateFin().isAfter(aujourdhui.plusDays(DELAI_RENOUVELLEMENT_JOURS));
     }
 
     /** Type actif, avec ses garanties disponibles chargées. */

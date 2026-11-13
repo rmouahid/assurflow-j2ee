@@ -19,7 +19,9 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,24 +30,30 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Contrats du client. Pour l'instant : la demande de souscription en deux étapes,
- * {@code /client/contrats/nouveau}.
- * <ol>
- *     <li>GET sans paramètre : choix du type d'assurance ;</li>
- *     <li>GET {@code ?type={id}} : choix des garanties, de la date de début et de la
- *         fréquence ; un premier POST affiche la prime estimée, un second
- *         ({@code action=confirmer}) envoie la demande.</li>
- * </ol>
+ * Contrats du client :
+ * <ul>
+ *     <li>{@code /client/contrats} : ses contrats ;</li>
+ *     <li>{@code /client/contrats/{id}} : la fiche d'un de ses contrats et ses garanties ;</li>
+ *     <li>{@code /client/contrats/nouveau} : la demande de souscription en deux étapes.
+ *         GET sans paramètre : choix du type d'assurance ; GET {@code ?type={id}} :
+ *         choix des garanties, de la date de début et de la fréquence ; un premier
+ *         POST affiche la prime estimée, un second ({@code action=confirmer}) envoie la demande.</li>
+ * </ul>
  *
- * <p>Le client du contrat est toujours celui de la session : aucun paramètre de la
- * requête ne le désigne.
+ * <p>Le client est toujours celui de la session : aucun paramètre de la requête ne
+ * le désigne, et le contrat d'un autre client donne 404.
  */
 @WebServlet("/client/contrats/*")
 public class ContratsClientServlet extends BaseServlet {
 
+    private static final String VUE_LISTE = "client/contrats";
+    private static final String VUE_DETAIL = "client/contrat";
     private static final String VUE_TYPE = "client/contrat-type";
     private static final String VUE_FORMULAIRE = "client/contrat-form";
     private static final String NOUVEAU = "nouveau";
+
+    /** Format des dates affichées ; les JSP l'utilisent par {@code ${date.format(formatDate)}}. */
+    static final DateTimeFormatter FORMAT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     /** Clé de l'erreur qui concerne le formulaire entier et non un champ. */
     static final String ERREUR_FORMULAIRE = "formulaire";
@@ -57,10 +65,60 @@ public class ContratsClientServlet extends BaseServlet {
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
-        if (!estNouveau(req) || clientId(req) == null) {
+        Long clientId = clientId(req);
+        List<String> segments = segments(req);
+        if (clientId == null || segments.size() > 1) {
+            notFound(resp);
+        } else if (segments.isEmpty()) {
+            afficherListe(req, resp, clientId);
+        } else if (segments.get(0).equals(NOUVEAU)) {
+            afficherNouveau(req, resp);
+        } else {
+            afficherDetail(req, resp, clientId, Params.entier(segments.get(0)));
+        }
+    }
+
+    /** {@code /client/contrats} : cartes des contrats du client. */
+    private void afficherListe(HttpServletRequest req, HttpServletResponse resp, Long clientId)
+            throws ServletException, IOException {
+        List<Contrat> contrats = contratService.contratsDuClient(clientId);
+        LocalDate aujourdhui = LocalDate.now();
+        Set<Long> renouvelables = new HashSet<>();
+        for (Contrat contrat : contrats) {
+            if (contratService.estRenouvelable(contrat, aujourdhui)) {
+                renouvelables.add(contrat.getId());
+            }
+        }
+        req.setAttribute("contrats", contrats);
+        req.setAttribute("renouvelables", renouvelables);
+        req.setAttribute("formatDate", FORMAT_DATE);
+        render(req, resp, VUE_LISTE);
+    }
+
+    /**
+     * {@code /client/contrats/{id}} : fiche d'un contrat du client. Le contrat d'un
+     * autre client, ou un identifiant illisible, donne 404.
+     */
+    private void afficherDetail(HttpServletRequest req, HttpServletResponse resp, Long clientId, Long contratId)
+            throws ServletException, IOException {
+        Optional<Contrat> contrat = contratService.contratDuClient(contratId, clientId);
+        if (contrat.isEmpty()) {
             notFound(resp);
             return;
         }
+        List<Garantie> garanties = contrat.get().getGaranties().stream()
+                .sorted(Comparator.comparing(Garantie::getNom))
+                .toList();
+        req.setAttribute("contrat", contrat.get());
+        req.setAttribute("garanties", garanties);
+        req.setAttribute("renouvelable", contratService.estRenouvelable(contrat.get(), LocalDate.now()));
+        req.setAttribute("formatDate", FORMAT_DATE);
+        render(req, resp, VUE_DETAIL);
+    }
+
+    /** {@code /client/contrats/nouveau} : étape 1 (choix du type) ou 2 ({@code ?type={id}}). */
+    private void afficherNouveau(HttpServletRequest req, HttpServletResponse resp)
+            throws ServletException, IOException {
         String typeParam = req.getParameter("type");
         if (typeParam == null) {
             req.setAttribute("types", typeAssuranceDao.findActifs());
@@ -122,7 +180,7 @@ public class ContratsClientServlet extends BaseServlet {
         afficherFormulaire(req, resp, type.get(), garantieIds, valeurs, erreurs, primeEstimee);
     }
 
-    /** Seule l'adresse {@code /client/contrats/nouveau} est servie pour l'instant. */
+    /** Les POST ne sont acceptés que sur {@code /client/contrats/nouveau}. */
     private boolean estNouveau(HttpServletRequest req) {
         return segments(req).equals(List.of(NOUVEAU));
     }

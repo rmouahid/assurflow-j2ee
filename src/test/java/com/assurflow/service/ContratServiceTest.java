@@ -1,9 +1,11 @@
 package com.assurflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -28,6 +30,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
@@ -244,5 +247,64 @@ class ContratServiceTest {
         RegleMetierException typeInactif = assertThrows(RegleMetierException.class,
                 () -> service.estimerPrime(1L, Set.of(10L)));
         assertEquals(ContratService.TYPE_INDISPONIBLE, typeInactif.getMessage());
+    }
+
+    /** Contrat 20 du client 5 (celui de {@link #preparer}). */
+    private Contrat contratDuClient5() {
+        Contrat contrat = new Contrat();
+        contrat.setId(20L);
+        contrat.setClient(client);
+        when(contratDao.findDetail(20L)).thenReturn(Optional.of(contrat));
+        return contrat;
+    }
+
+    @Test
+    void unClientVoitSonContrat() {
+        Contrat contrat = contratDuClient5();
+        assertEquals(Optional.of(contrat), service.contratDuClient(20L, 5L));
+    }
+
+    @Test
+    void leContratDUnAutreClientEstIntrouvable() {
+        contratDuClient5();
+        assertTrue(service.contratDuClient(20L, 6L).isEmpty());
+        assertTrue(service.contratDuClient(20L, null).isEmpty());
+    }
+
+    @Test
+    void unContratInexistantEstIntrouvable() {
+        when(contratDao.findDetail(404L)).thenReturn(Optional.empty());
+        assertTrue(service.contratDuClient(404L, 5L).isEmpty());
+    }
+
+    @Test
+    void contratsDuClientInterrogeLeDao() {
+        Contrat contrat = new Contrat();
+        when(contratDao.findByClient(5L)).thenReturn(List.of(contrat));
+        assertEquals(List.of(contrat), service.contratsDuClient(5L));
+    }
+
+    private static Contrat contrat(StatutContrat statut, LocalDate fin) {
+        Contrat contrat = new Contrat();
+        contrat.setStatut(statut);
+        contrat.setDateFin(fin);
+        return contrat;
+    }
+
+    @Test
+    void unContratActifAMoinsDe60JoursDeSaFinEstRenouvelable() {
+        LocalDate aujourdhui = LocalDate.of(2026, 11, 12);
+        assertTrue(service.estRenouvelable(contrat(StatutContrat.ACTIF, aujourdhui.plusDays(60)), aujourdhui));
+        assertTrue(service.estRenouvelable(contrat(StatutContrat.ACTIF, aujourdhui.plusDays(5)), aujourdhui));
+    }
+
+    @Test
+    void unContratActifLoinDeSaFinOuNonActifNEstPasRenouvelable() {
+        LocalDate aujourdhui = LocalDate.of(2026, 11, 12);
+        assertFalse(service.estRenouvelable(contrat(StatutContrat.ACTIF, aujourdhui.plusDays(61)), aujourdhui));
+        for (StatutContrat statut : new StatutContrat[] {
+                StatutContrat.EN_ATTENTE, StatutContrat.SUSPENDU, StatutContrat.RESILIE, StatutContrat.EXPIRE}) {
+            assertFalse(service.estRenouvelable(contrat(statut, aujourdhui.plusDays(5)), aujourdhui));
+        }
     }
 }

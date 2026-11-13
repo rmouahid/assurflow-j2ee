@@ -1,0 +1,163 @@
+package com.assurflow.service;
+
+import com.assurflow.dao.PaiementDao;
+import com.assurflow.model.Contrat;
+import com.assurflow.model.Paiement;
+import com.assurflow.model.StatutPaiement;
+import com.assurflow.util.Tx;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Échéances de paiement d'un contrat (document de conception, sections 7.5 et 15).
+ * La prime est répartie en 12, 4 ou 1 échéance(s) selon la fréquence : montant =
+ * prime / nombre, arrondi au centime inférieur, et le reste de l'arrondi sur la
+ * dernière échéance, pour que la somme des échéances soit exactement la prime.
+ * La première échéance est à {@code dateDebut}, les suivantes tous les 1, 3 ou 12 mois.
+ *
+ * <p>Chaque méthode s'exécute dans {@code Tx.call} : appelée depuis une autre
+ * transaction (l'activation d'un contrat, par exemple), elle la rejoint.
+ */
+public class PaiementService {
+
+    private final PaiementDao paiementDao;
+
+    public PaiementService() {
+        this(new PaiementDao());
+    }
+
+    PaiementService(PaiementDao paiementDao) {
+        this.paiementDao = paiementDao;
+    }
+
+    /**
+     * Crée les échéances {@code EN_ATTENTE} du contrat. Ne crée rien si le contrat
+     * a déjà des échéances en attente (activation appelée deux fois, par exemple).
+     *
+     * @return les échéances créées, vide si aucune
+     */
+    public List<Paiement> genererEcheances(Contrat c) {
+        return Tx.call(em -> {
+            if (!echeancesEnAttente(c).isEmpty()) {
+                return List.of();
+            }
+            return creerEcheances(c, datesDuContrat(c), c.getPrime());
+        });
+    }
+
+    /**
+     * Supprime les échéances {@code EN_ATTENTE} et recrée les échéances restantes,
+     * pour le montant restant dû (prime − déjà payé), aux dates du contrat qui ne
+     * sont pas encore passées. S'il ne reste aucune date mais un montant dû, une
+     * seule échéance est créée à la date du jour. Utilisé quand la prime change.
+     *
+     * @return les échéances recréées, vide s'il ne reste rien à payer
+     */
+    public List<Paiement> regenererEcheances(Contrat c) {
+        return regenererEcheances(c, LocalDate.now());
+    }
+
+    List<Paiement> regenererEcheances(Contrat c, LocalDate aujourdhui) {
+        return Tx.call(em -> {
+            List<Paiement> paiements = paiementDao.findByContrat(c.getId());
+            BigDecimal dejaPaye = BigDecimal.ZERO;
+            for (Paiement p : paiements) {
+                if (p.getStatut() == StatutPaiement.EN_ATTENTE) {
+                    paiementDao.delete(p);
+                } else if (p.getStatut() == StatutPaiement.PAYE) {
+                    dejaPaye = dejaPaye.add(p.getMontant());
+                }
+            }
+            BigDecimal restant = c.getPrime().subtract(dejaPaye);
+            if (restant.signum() <= 0) {
+                return List.of();
+            }
+            List<LocalDate> dates = new ArrayList<>();
+            for (LocalDate date : datesDuContrat(c)) {
+                if (!date.isBefore(aujourdhui)) {
+                    dates.add(date);
+                }
+            }
+            if (dates.isEmpty()) {
+                dates.add(aujourdhui);
+            }
+            return creerEcheances(c, dates, restant);
+        });
+    }
+
+    /** Passe les échéances {@code EN_ATTENTE} du contrat en {@code ANNULE} (résiliation). */
+    public void annulerEcheancesEnAttente(Contrat c) {
+        Tx.run(em -> {
+            for (Paiement p : echeancesEnAttente(c)) {
+                p.setStatut(StatutPaiement.ANNULE);
+                paiementDao.save(p);
+            }
+        });
+    }
+
+    /**
+     * Répartit {@code montant} sur les dates : chaque échéance vaut montant / nombre
+     * arrondi au centime inférieur, et la dernière reçoit le reste.
+     */
+    static List<BigDecimal> repartir(BigDecimal montant, int nombre) {
+        BigDecimal part = montant.divide(BigDecimal.valueOf(nombre), 2, RoundingMode.DOWN);
+        List<BigDecimal> montants = new ArrayList<>();
+        for (int i = 0; i < nombre - 1; i++) {
+            montants.add(part);
+        }
+        BigDecimal derniere = montant.subtract(part.multiply(BigDecimal.valueOf(nombre - 1)));
+        montants.add(derniere.setScale(2, RoundingMode.UNNECESSARY));
+        return montants;
+    }
+
+    /**
+     * Dates des échéances sur un an : {@code dateDebut}, puis tous les 1, 3 ou 12 mois.
+     * Chaque date est calculée depuis {@code dateDebut} (et non depuis la précédente),
+     * pour qu'un contrat commencé le 31 garde le dernier jour du mois.
+     */
+    static List<LocalDate> datesDuContrat(Contrat c) {
+        int nombre = c.getFrequencePaiement().echeancesParAn();
+        int moisEntreEcheances = 12 / nombre;
+        List<LocalDate> dates = new ArrayList<>();
+        for (int i = 0; i < nombre; i++) {
+            dates.add(c.getDateDebut().plusMonths((long) i * moisEntreEcheances));
+        }
+        return dates;
+    }
+
+    /**
+     * Crée une échéance par date. Une échéance qui vaudrait 0,00 € (prime de quelques
+     * centimes) n'est pas créée : la table exige {@code montant > 0}, et la somme des
+     * échéances reste égale au montant.
+     */
+    private List<Paiement> creerEcheances(Contrat c, List<LocalDate> dates, BigDecimal montant) {
+        List<BigDecimal> montants = repartir(montant, dates.size());
+        List<Paiement> echeances = new ArrayList<>();
+        for (int i = 0; i < dates.size(); i++) {
+            if (montants.get(i).signum() <= 0) {
+                continue;
+            }
+            Paiement p = new Paiement();
+            p.setReference(paiementDao.nextReference());
+            p.setContrat(c);
+            p.setMontant(montants.get(i));
+            p.setDateEcheance(dates.get(i));
+            p.setStatut(StatutPaiement.EN_ATTENTE);
+            echeances.add(paiementDao.save(p));
+        }
+        return echeances;
+    }
+
+    private List<Paiement> echeancesEnAttente(Contrat c) {
+        List<Paiement> enAttente = new ArrayList<>();
+        for (Paiement p : paiementDao.findByContrat(c.getId())) {
+            if (p.getStatut() == StatutPaiement.EN_ATTENTE) {
+                enAttente.add(p);
+            }
+        }
+        return enAttente;
+    }
+}

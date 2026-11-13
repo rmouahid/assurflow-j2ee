@@ -1,8 +1,14 @@
 package com.assurflow.dao;
 
 import com.assurflow.model.Contrat;
+import com.assurflow.service.dto.ContratFiltre;
+import jakarta.persistence.TypedQuery;
 import java.time.Year;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -56,6 +62,85 @@ public class ContratDao extends HibernateGenericDao<Contrat> {
                 .setParameter("id", id)
                 .getResultStream()
                 .findFirst();
+    }
+
+    /**
+     * Renvoie la page {@code page} (à partir de 0) des contrats qui correspondent au
+     * filtre, du plus récent au plus ancien, avec leur client, l'utilisateur du client
+     * et leur type déjà chargés pour la liste.
+     */
+    public List<Contrat> rechercher(ContratFiltre f, int page, int taille) {
+        Criteres criteres = criteres(f);
+        TypedQuery<Contrat> requete = em().createQuery(
+                "SELECT c FROM Contrat c"
+                        + " JOIN FETCH c.client cl"
+                        + " JOIN FETCH cl.utilisateur u"
+                        + " JOIN FETCH c.typeAssurance t"
+                        + criteres.where()
+                        + " ORDER BY c.dateCreation DESC, c.id DESC",
+                Contrat.class);
+        criteres.parametres().forEach(requete::setParameter);
+        return requete
+                .setFirstResult(page * taille)
+                .setMaxResults(taille)
+                .getResultList();
+    }
+
+    /** Nombre total de contrats qui correspondent au filtre, pour la pagination. */
+    public long compter(ContratFiltre f) {
+        Criteres criteres = criteres(f);
+        TypedQuery<Long> requete = em().createQuery(
+                "SELECT COUNT(c) FROM Contrat c"
+                        + " JOIN c.client cl"
+                        + " JOIN cl.utilisateur u"
+                        + criteres.where(),
+                Long.class);
+        criteres.parametres().forEach(requete::setParameter);
+        return requete.getSingleResult();
+    }
+
+    /**
+     * Clause {@code WHERE} d'une recherche et ses paramètres nommés.
+     *
+     * @param where      vide, ou {@code " WHERE …"}
+     * @param parametres valeur de chaque paramètre {@code :nom} de la clause
+     */
+    record Criteres(String where, Map<String, Object> parametres) {
+    }
+
+    /**
+     * Construit la clause {@code WHERE} à partir des critères renseignés. Les valeurs
+     * saisies ne sont jamais concaténées dans la requête : elles passent toutes par
+     * des paramètres nommés.
+     */
+    static Criteres criteres(ContratFiltre f) {
+        List<String> conditions = new ArrayList<>();
+        Map<String, Object> parametres = new LinkedHashMap<>();
+        if (f.texte() != null && !f.texte().isBlank()) {
+            conditions.add("(LOWER(c.numero) LIKE :texte"
+                    + " OR LOWER(cl.numeroClient) LIKE :texte"
+                    + " OR LOWER(CONCAT(u.prenom, ' ', u.nom)) LIKE :texte"
+                    + " OR LOWER(CONCAT(u.nom, ' ', u.prenom)) LIKE :texte)");
+            parametres.put("texte", "%" + f.texte().trim().toLowerCase(Locale.ROOT) + "%");
+        }
+        if (f.typeId() != null) {
+            conditions.add("c.typeAssurance.id = :typeId");
+            parametres.put("typeId", f.typeId());
+        }
+        if (f.statut() != null) {
+            conditions.add("c.statut = :statut");
+            parametres.put("statut", f.statut());
+        }
+        if (f.debutApres() != null) {
+            conditions.add("c.dateDebut >= :debutApres");
+            parametres.put("debutApres", f.debutApres());
+        }
+        if (f.debutAvant() != null) {
+            conditions.add("c.dateDebut <= :debutAvant");
+            parametres.put("debutAvant", f.debutAvant());
+        }
+        String where = conditions.isEmpty() ? "" : " WHERE " + String.join(" AND ", conditions);
+        return new Criteres(where, parametres);
     }
 
     /** Renvoie le prochain numéro de contrat : {@code CTR-<année en cours>-<6 chiffres>}. */

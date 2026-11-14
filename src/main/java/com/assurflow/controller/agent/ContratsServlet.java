@@ -2,8 +2,11 @@ package com.assurflow.controller.agent;
 
 import com.assurflow.controller.BaseServlet;
 import com.assurflow.dao.ContratDao;
+import com.assurflow.dao.PaiementDao;
+import com.assurflow.dao.SinistreDao;
 import com.assurflow.dao.TypeAssuranceDao;
 import com.assurflow.model.Contrat;
+import com.assurflow.model.Garantie;
 import com.assurflow.model.StatutContrat;
 import com.assurflow.service.dto.ContratFiltre;
 import com.assurflow.util.Page;
@@ -16,14 +19,17 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.StringJoiner;
 
 /**
- * Contrats côté agent (et admin, qui a accès à {@code /agent/*}).
- * Pour l'instant : {@code /agent/contrats}, la recherche paginée.
+ * Contrats côté agent (et admin, qui a accès à {@code /agent/*}) :
+ * {@code /agent/contrats}, la recherche paginée, et {@code /agent/contrats/{id}},
+ * la fiche d'un contrat.
  *
  * <p>Paramètres de la liste, tous facultatifs et conservés dans l'URL :
  * {@code q} (numéro de contrat, numéro client, nom ou prénom), {@code type}
@@ -34,21 +40,51 @@ import java.util.StringJoiner;
 public class ContratsServlet extends BaseServlet {
 
     private static final String VUE_LISTE = "agent/contrats";
+    private static final String VUE_FICHE = "agent/contrat";
 
     /** Format des dates affichées ; les JSP l'utilisent par {@code ${date.format(formatDate)}}. */
     static final DateTimeFormatter FORMAT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private final ContratDao contratDao = new ContratDao();
     private final TypeAssuranceDao typeAssuranceDao = new TypeAssuranceDao();
+    private final PaiementDao paiementDao = new PaiementDao();
+    private final SinistreDao sinistreDao = new SinistreDao();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
-        if (!segments(req).isEmpty()) {
+        List<String> segments = segments(req);
+        if (segments.isEmpty()) {
+            afficherListe(req, resp);
+        } else if (segments.size() == 1) {
+            afficherFiche(req, resp, Params.entier(segments.get(0)));
+        } else {
+            notFound(resp);
+        }
+    }
+
+    /**
+     * {@code /agent/contrats/{id}} : fiche complète du contrat. Tout est chargé ici
+     * (contrat, garanties, échéances, sinistres, renouvellement) : la JSP ne fait
+     * aucune requête. Un identifiant inexistant ou illisible donne 404.
+     */
+    private void afficherFiche(HttpServletRequest req, HttpServletResponse resp, Long id)
+            throws ServletException, IOException {
+        Optional<Contrat> contrat = contratDao.findFiche(id);
+        if (contrat.isEmpty()) {
             notFound(resp);
             return;
         }
-        afficherListe(req, resp);
+        List<Garantie> garanties = contrat.get().getGaranties().stream()
+                .sorted(Comparator.comparing(Garantie::getNom))
+                .toList();
+        req.setAttribute("contrat", contrat.get());
+        req.setAttribute("garanties", garanties);
+        req.setAttribute("echeances", paiementDao.findByContrat(id));
+        req.setAttribute("sinistres", sinistreDao.findByContrat(id));
+        req.setAttribute("renouvellement", contratDao.findRenouvellement(id).orElse(null));
+        req.setAttribute("formatDate", FORMAT_DATE);
+        render(req, resp, VUE_FICHE);
     }
 
     /** {@code /agent/contrats} : filtres, tableau des contrats et pagination. */

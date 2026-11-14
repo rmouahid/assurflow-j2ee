@@ -65,6 +65,41 @@ public class ContratDao extends HibernateGenericDao<Contrat> {
     }
 
     /**
+     * Renvoie le contrat {@code id} pour la fiche de l'agent : comme {@link #findDetail},
+     * plus l'agent et le contrat d'origine, pour que la JSP n'ait aucune requête à faire.
+     */
+    public Optional<Contrat> findFiche(Long id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        return em().createQuery(
+                        "SELECT DISTINCT c FROM Contrat c"
+                                + " JOIN FETCH c.client cl"
+                                + " JOIN FETCH cl.utilisateur"
+                                + " JOIN FETCH c.typeAssurance"
+                                + " LEFT JOIN FETCH c.garanties"
+                                + " LEFT JOIN FETCH c.agent"
+                                + " LEFT JOIN FETCH c.contratOrigine"
+                                + " WHERE c.id = :id",
+                        Contrat.class)
+                .setParameter("id", id)
+                .getResultStream()
+                .findFirst();
+    }
+
+    /** Renvoie le contrat qui renouvelle le contrat {@code contratOrigineId}, s'il existe. */
+    public Optional<Contrat> findRenouvellement(Long contratOrigineId) {
+        if (contratOrigineId == null) {
+            return Optional.empty();
+        }
+        return em().createQuery(
+                        "SELECT c FROM Contrat c WHERE c.contratOrigine.id = :origineId", Contrat.class)
+                .setParameter("origineId", contratOrigineId)
+                .getResultStream()
+                .findFirst();
+    }
+
+    /**
      * Renvoie la page {@code page} (à partir de 0) des contrats qui correspondent au
      * filtre, du plus récent au plus ancien, avec leur client, l'utilisateur du client
      * et leur type déjà chargés pour la liste.

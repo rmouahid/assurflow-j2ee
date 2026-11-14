@@ -29,6 +29,19 @@ public class SinistreDao extends HibernateGenericDao<Sinistre> {
                 .getResultList();
     }
 
+    /**
+     * Renvoie les sinistres du contrat {@code contratId}, du plus récemment déclaré au
+     * plus ancien, avec la garantie concernée déjà chargée.
+     */
+    public List<Sinistre> findByContrat(Long contratId) {
+        return em().createQuery(
+                        "SELECT s FROM Sinistre s JOIN FETCH s.garantie WHERE s.contrat.id = :contratId"
+                                + " ORDER BY s.dateDeclaration DESC, s.id DESC",
+                        Sinistre.class)
+                .setParameter("contratId", contratId)
+                .getResultList();
+    }
+
     /** Renvoie le sinistre de numéro {@code numero} ({@code SIN-2026-000001}). */
     public Optional<Sinistre> findByNumero(String numero) {
         if (numero == null) {

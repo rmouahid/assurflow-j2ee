@@ -8,6 +8,8 @@ import com.assurflow.dao.TypeAssuranceDao;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.Garantie;
 import com.assurflow.model.StatutContrat;
+import com.assurflow.service.ContratService;
+import com.assurflow.service.RegleMetierException;
 import com.assurflow.service.dto.ContratFiltre;
 import com.assurflow.util.Page;
 import com.assurflow.util.Params;
@@ -28,8 +30,8 @@ import java.util.StringJoiner;
 
 /**
  * Contrats côté agent (et admin, qui a accès à {@code /agent/*}) :
- * {@code /agent/contrats}, la recherche paginée, et {@code /agent/contrats/{id}},
- * la fiche d'un contrat.
+ * {@code /agent/contrats}, la recherche paginée, {@code /agent/contrats/{id}}, la fiche
+ * d'un contrat, et {@code POST /agent/contrats/{id}/{action}}, ses changements de statut.
  *
  * <p>Paramètres de la liste, tous facultatifs et conservés dans l'URL :
  * {@code q} (numéro de contrat, numéro client, nom ou prénom), {@code type}
@@ -45,6 +47,15 @@ public class ContratsServlet extends BaseServlet {
     /** Format des dates affichées ; les JSP l'utilisent par {@code ${date.format(formatDate)}}. */
     static final DateTimeFormatter FORMAT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
+    /** Actions de changement de statut et leur message de réussite. */
+    static final Map<String, String> ACTIONS = Map.of(
+            "activer", "Le contrat a été validé ; ses échéances ont été créées.",
+            "refuser", "La demande a été refusée.",
+            "suspendre", "Le contrat a été suspendu.",
+            "reactiver", "Le contrat a été réactivé.",
+            "resilier", "Le contrat a été résilié ; ses échéances non payées ont été annulées.");
+
+    private final ContratService contratService = new ContratService();
     private final ContratDao contratDao = new ContratDao();
     private final TypeAssuranceDao typeAssuranceDao = new TypeAssuranceDao();
     private final PaiementDao paiementDao = new PaiementDao();
@@ -61,6 +72,40 @@ public class ContratsServlet extends BaseServlet {
         } else {
             notFound(resp);
         }
+    }
+
+    /**
+     * {@code POST /agent/contrats/{id}/{action}} : changement de statut ({@code activer},
+     * {@code refuser}, {@code suspendre}, {@code reactiver}, {@code resilier}), paramètre
+     * {@code motif} pour les trois actions qui l'exigent. Les règles sont vérifiées par
+     * {@code ContratService} : une transition interdite (même par un POST forgé) affiche
+     * son message sans rien modifier. Retour sur la fiche dans tous les cas.
+     */
+    @Override
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp)
+            throws ServletException, IOException {
+        List<String> segments = segments(req);
+        Long id = segments.size() == 2 ? Params.entier(segments.get(0)) : null;
+        String action = segments.size() == 2 ? segments.get(1) : "";
+        if (id == null || !ACTIONS.containsKey(action)) {
+            notFound(resp);
+            return;
+        }
+        Long agentId = utilisateurCourant(req).id();
+        String motif = req.getParameter("motif");
+        try {
+            switch (action) {
+                case "activer" -> contratService.activer(id, agentId);
+                case "refuser" -> contratService.refuser(id, agentId, motif);
+                case "suspendre" -> contratService.suspendre(id, agentId, motif);
+                case "reactiver" -> contratService.reactiver(id, agentId);
+                default -> contratService.resilier(id, agentId, motif);
+            }
+            flash(req, "success", ACTIONS.get(action));
+        } catch (RegleMetierException e) {
+            flash(req, "danger", e.getMessage());
+        }
+        redirect(req, resp, "/agent/contrats/" + id);
     }
 
     /**

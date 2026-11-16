@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -44,9 +45,10 @@ class ContratServiceTest {
     private final TypeAssuranceDao typeAssuranceDao = mock(TypeAssuranceDao.class);
     private final GarantieDao garantieDao = mock(GarantieDao.class);
     private final UtilisateurDao utilisateurDao = mock(UtilisateurDao.class);
+    private final PaiementService paiementService = mock(PaiementService.class);
     private final EntityTransaction tx = mock(EntityTransaction.class);
     private final ContratService service =
-            new ContratService(contratDao, clientDao, typeAssuranceDao, garantieDao, utilisateurDao);
+            new ContratService(contratDao, clientDao, typeAssuranceDao, garantieDao, utilisateurDao, paiementService);
 
     private final Client client = new Client();
     private final TypeAssurance auto = type(1L, "300");
@@ -306,5 +308,190 @@ class ContratServiceTest {
                 StatutContrat.EN_ATTENTE, StatutContrat.SUSPENDU, StatutContrat.RESILIE, StatutContrat.EXPIRE}) {
             assertFalse(service.estRenouvelable(contrat(statut, aujourdhui.plusDays(5)), aujourdhui));
         }
+    }
+
+    // --- Transitions de statut (#59) ---------------------------------------------------
+
+    private static final String MOTIF = "Dossier incomplet";
+
+    /** Contrat 30 au statut donné, enregistré dans le DAO simulé. */
+    private Contrat contratAuStatut(StatutContrat statut) {
+        Contrat c = new Contrat();
+        c.setId(30L);
+        c.setStatut(statut);
+        when(contratDao.findById(30L)).thenReturn(Optional.of(c));
+        return c;
+    }
+
+    private Utilisateur agent3() {
+        Utilisateur agent = new Utilisateur();
+        agent.setId(3L);
+        when(utilisateurDao.findById(3L)).thenReturn(Optional.of(agent));
+        return agent;
+    }
+
+    /** La transition est refusée avec ce message, et rien n'est modifié ni enregistré. */
+    private void transitionRefusee(Contrat c, org.junit.jupiter.api.function.Executable action, String message) {
+        StatutContrat avant = c.getStatut();
+        String motifAvant = c.getMotifStatut();
+        RegleMetierException erreur = assertThrows(RegleMetierException.class, action);
+        assertEquals(message, erreur.getMessage());
+        assertEquals(avant, c.getStatut());
+        assertEquals(motifAvant, c.getMotifStatut());
+        verify(contratDao, never()).save(any());
+        verifyNoInteractions(paiementService);
+    }
+
+    @Test
+    void activerPasseEnAttenteAActifEtGenereLesEcheances() {
+        Contrat c = contratAuStatut(StatutContrat.EN_ATTENTE);
+        Utilisateur agent = agent3();
+
+        service.activer(30L, 3L);
+
+        assertEquals(StatutContrat.ACTIF, c.getStatut());
+        assertSame(agent, c.getAgent());
+        verify(paiementService).genererEcheances(c);
+        verify(contratDao).save(c);
+        verify(tx).commit();
+    }
+
+    @Test
+    void activerGardeLAgentQuiACreeLeContrat() {
+        Contrat c = contratAuStatut(StatutContrat.EN_ATTENTE);
+        Utilisateur createur = new Utilisateur();
+        c.setAgent(createur);
+
+        service.activer(30L, 3L);
+
+        assertSame(createur, c.getAgent());
+    }
+
+    @Test
+    void refuserPasseEnAttenteAResilieAvecLeMotif() {
+        Contrat c = contratAuStatut(StatutContrat.EN_ATTENTE);
+        agent3();
+
+        service.refuser(30L, 3L, "  " + MOTIF + "  ");
+
+        assertEquals(StatutContrat.RESILIE, c.getStatut());
+        assertEquals(MOTIF, c.getMotifStatut());
+        verify(contratDao).save(c);
+    }
+
+    @Test
+    void suspendrePasseActifASuspenduAvecLeMotif() {
+        Contrat c = contratAuStatut(StatutContrat.ACTIF);
+
+        service.suspendre(30L, 3L, "Impayés répétés");
+
+        assertEquals(StatutContrat.SUSPENDU, c.getStatut());
+        assertEquals("Impayés répétés", c.getMotifStatut());
+    }
+
+    @Test
+    void reactiverPasseSuspenduAActifEtEffaceLeMotif() {
+        Contrat c = contratAuStatut(StatutContrat.SUSPENDU);
+        c.setMotifStatut("Impayés répétés");
+
+        service.reactiver(30L, 3L);
+
+        assertEquals(StatutContrat.ACTIF, c.getStatut());
+        assertNull(c.getMotifStatut());
+        verifyNoInteractions(paiementService);
+    }
+
+    @Test
+    void resilierUnContratActifAnnuleLesEcheancesEnAttente() {
+        Contrat c = contratAuStatut(StatutContrat.ACTIF);
+
+        service.resilier(30L, 3L, "Demande du client");
+
+        assertEquals(StatutContrat.RESILIE, c.getStatut());
+        assertEquals("Demande du client", c.getMotifStatut());
+        verify(paiementService).annulerEcheancesEnAttente(c);
+    }
+
+    @Test
+    void resilierUnContratSuspenduAnnuleLesEcheancesEnAttente() {
+        Contrat c = contratAuStatut(StatutContrat.SUSPENDU);
+
+        service.resilier(30L, 3L, "Demande du client");
+
+        assertEquals(StatutContrat.RESILIE, c.getStatut());
+        verify(paiementService).annulerEcheancesEnAttente(c);
+    }
+
+    @Test
+    void onNePeutPasActiverUnContratResilie() {
+        Contrat c = contratAuStatut(StatutContrat.RESILIE);
+        transitionRefusee(c, () -> service.activer(30L, 3L), "Transition impossible : RESILIE → ACTIF.");
+    }
+
+    @Test
+    void onNePeutPasSuspendreUneDemandeEnAttente() {
+        Contrat c = contratAuStatut(StatutContrat.EN_ATTENTE);
+        transitionRefusee(c, () -> service.suspendre(30L, 3L, MOTIF), "Transition impossible : EN_ATTENTE → SUSPENDU.");
+    }
+
+    @Test
+    void onNePeutPasReactiverUnContratActif() {
+        Contrat c = contratAuStatut(StatutContrat.ACTIF);
+        transitionRefusee(c, () -> service.reactiver(30L, 3L), "Transition impossible : ACTIF → ACTIF.");
+    }
+
+    @Test
+    void onNePeutPasResilierUnContratExpire() {
+        Contrat c = contratAuStatut(StatutContrat.EXPIRE);
+        transitionRefusee(c, () -> service.resilier(30L, 3L, MOTIF), "Transition impossible : EXPIRE → RESILIE.");
+    }
+
+    @Test
+    void onNePeutPasRefuserUnContratActif() {
+        Contrat c = contratAuStatut(StatutContrat.ACTIF);
+        transitionRefusee(c, () -> service.refuser(30L, 3L, MOTIF), "Transition impossible : ACTIF → RESILIE.");
+    }
+
+    @Test
+    void validerUnContratSuspenduPasseParReactiverEtNeRegenerePasLesEcheances() {
+        Contrat c = contratAuStatut(StatutContrat.SUSPENDU);
+        transitionRefusee(c, () -> service.activer(30L, 3L), "Transition impossible : SUSPENDU → ACTIF.");
+    }
+
+    @Test
+    void unContratResilieNePeutPlusChanger() {
+        Contrat c = contratAuStatut(StatutContrat.RESILIE);
+        transitionRefusee(c, () -> service.suspendre(30L, 3L, MOTIF), "Transition impossible : RESILIE → SUSPENDU.");
+        transitionRefusee(c, () -> service.reactiver(30L, 3L), "Transition impossible : RESILIE → ACTIF.");
+    }
+
+    @Test
+    void leMotifEstObligatoire() {
+        Contrat c = contratAuStatut(StatutContrat.ACTIF);
+        transitionRefusee(c, () -> service.suspendre(30L, 3L, null), ContratService.MOTIF_OBLIGATOIRE);
+        transitionRefusee(c, () -> service.suspendre(30L, 3L, ""), ContratService.MOTIF_OBLIGATOIRE);
+        transitionRefusee(c, () -> service.resilier(30L, 3L, "  abc  "), ContratService.MOTIF_OBLIGATOIRE);
+    }
+
+    @Test
+    void leMotifFaitAuPlus500Caracteres() {
+        Contrat c = contratAuStatut(StatutContrat.ACTIF);
+        transitionRefusee(c, () -> service.suspendre(30L, 3L, "x".repeat(501)), ContratService.MOTIF_TROP_LONG);
+
+        service.suspendre(30L, 3L, "x".repeat(500));
+        assertEquals(StatutContrat.SUSPENDU, c.getStatut());
+    }
+
+    @Test
+    void leMotifEstVerifieAvantLaDemandeDeRefus() {
+        Contrat c = contratAuStatut(StatutContrat.EN_ATTENTE);
+        transitionRefusee(c, () -> service.refuser(30L, 3L, "non"), ContratService.MOTIF_OBLIGATOIRE);
+    }
+
+    @Test
+    void unContratInexistantEstRefuse() {
+        when(contratDao.findById(404L)).thenReturn(Optional.empty());
+        RegleMetierException erreur = assertThrows(RegleMetierException.class, () -> service.activer(404L, 3L));
+        assertEquals(ContratService.CONTRAT_INTROUVABLE, erreur.getMessage());
     }
 }

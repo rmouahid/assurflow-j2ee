@@ -47,4 +47,10 @@ class ContratsServletTest {
         assertEquals("?q=a%26b%3Dc&type=3",
                 ContratsServlet.parametresUrl(filtres("a&b=c", "3", "", "", "")));
     }
+
+    @Test
+    void lesCinqActionsDeStatutSontReconnues() {
+        assertEquals(java.util.Set.of("activer", "refuser", "suspendre", "reactiver", "resilier"),
+                ContratsServlet.ACTIONS.keySet());
+    }
 }

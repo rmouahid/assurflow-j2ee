@@ -166,6 +166,7 @@ class CompteServiceTest {
         assertEquals("E-mail ou mot de passe incorrect.", erreur.getMessage());
     }
 
+    /** Client existant : un compte {@code jean@mail.fr} et son profil. */
     private Client clientExistant() {
         Utilisateur utilisateur = compte(true, Role.CLIENT);
         utilisateur.setNom("Dupont");

@@ -12,16 +12,33 @@ import java.util.Locale;
 import java.util.Optional;
 import org.mindrot.jbcrypt.BCrypt;
 
-
+/**
+ * Comptes utilisateurs : inscription et profil d'un client, authentification, changement
+ * de mot de passe. Le mot de passe n'est jamais enregistré en clair, seulement son hash
+ * BCrypt.
+ */
 public class CompteService {
 
-   
+    /** Message affiché sous le champ e-mail quand il est déjà pris. */
     public static final String EMAIL_DEJA_UTILISE = "Un compte existe déjà avec cet e-mail.";
-    public static final String IDENTIFIANTS_INCORRECTS = "E-mail ou mot de passe incorrect."; 
-    public static final String COMPTE_DESACTIVE = "Ce compte est désactivé."; 
+
+    /** Message unique pour un e-mail inconnu et pour un mauvais mot de passe : on ne révèle pas lequel. */
+    public static final String IDENTIFIANTS_INCORRECTS = "E-mail ou mot de passe incorrect.";
+
+    /** Message d'un compte dont le mot de passe est bon mais que l'administrateur a désactivé. */
+    public static final String COMPTE_DESACTIVE = "Ce compte est désactivé.";
+
+    /** Message affiché sous le champ « ancien » quand l'ancien mot de passe est faux. */
     public static final String ANCIEN_MOT_DE_PASSE_INCORRECT = "L'ancien mot de passe est incorrect.";
+
     private static final int COUT_BCRYPT = 10;
+
+    /**
+     * Hash comparé quand l'e-mail est inconnu : la vérification dure aussi longtemps
+     * que pour un vrai compte, et la durée de la réponse ne révèle pas si l'e-mail existe.
+     */
     private static final String HASH_FACTICE = BCrypt.hashpw("mot-de-passe-factice", BCrypt.gensalt(COUT_BCRYPT));
+
     private final UtilisateurDao utilisateurDao;
     private final ClientDao clientDao;
 
@@ -34,12 +51,17 @@ public class CompteService {
         this.clientDao = clientDao;
     }
 
-    
+    /** Indique si un compte existe déjà avec cet e-mail, quelle que soit la casse. */
     public boolean emailExiste(String email) {
         return utilisateurDao.existsByEmail(email);
     }
 
-    
+    /**
+     * Crée l'utilisateur (rôle {@code CLIENT}, actif) et son profil client avec un
+     * nouveau numéro {@code CLI-…}. La demande doit avoir été validée.
+     *
+     * @throws RegleMetierException si l'e-mail est déjà utilisé (deux inscriptions simultanées)
+     */
     public Client inscrireClient(InscriptionDemande d) {
         return Tx.call(em -> {
             String email = normaliserEmail(d.email());
@@ -68,7 +90,14 @@ public class CompteService {
         });
     }
 
-    
+    /**
+     * Vérifie l'e-mail et le mot de passe d'une connexion et renvoie l'utilisateur.
+     * L'e-mail est comparé sans tenir compte de la casse.
+     *
+     * @throws RegleMetierException {@link #IDENTIFIANTS_INCORRECTS} si l'e-mail est inconnu ou le
+     *                              mot de passe faux (même message dans les deux cas) ;
+     *                              {@link #COMPTE_DESACTIVE} si le mot de passe est bon mais le compte inactif
+     */
     public Utilisateur authentifier(String email, String motDePasse) {
         Optional<Utilisateur> trouve = utilisateurDao.findByEmail(email);
         String hash = trouve.map(Utilisateur::getMotDePasseHash).orElse(HASH_FACTICE);
@@ -83,7 +112,7 @@ public class CompteService {
         return utilisateur;
     }
 
-    
+    /** Renvoie l'identifiant du profil client de {@code utilisateur}, ou {@code null} s'il n'est pas client. */
     public Long clientIdDe(Utilisateur utilisateur) {
         if (utilisateur.getRole() != Role.CLIENT) {
             return null;
@@ -91,10 +120,20 @@ public class CompteService {
         return clientDao.findByUtilisateurId(utilisateur.getId()).map(Client::getId).orElse(null);
     }
 
+    /** Renvoie le profil du client d'identifiant {@code clientId}, avec son utilisateur accessible. */
     public Optional<Client> profilDuClient(Long clientId) {
         return clientDao.findById(clientId);
     }
 
+    /**
+     * Met à jour les informations personnelles d'un client : nom, prénom et téléphone de son
+     * compte, adresse, code postal, ville et date de naissance de son profil. <b>L'e-mail, le mot
+     * de passe, le rôle et le numéro client ne changent jamais ici.</b> La demande doit avoir été validée.
+     *
+     * @param clientId identifiant du client, pris dans la session et jamais dans la requête
+     * @return le client mis à jour
+     * @throws RegleMetierException si le client n'existe pas
+     */
     public Client modifierProfil(Long clientId, ProfilDemande d) {
         return Tx.call(em -> {
             Client client = clientDao.findById(clientId)
@@ -112,6 +151,14 @@ public class CompteService {
         });
     }
 
+    /**
+     * Change le mot de passe d'un utilisateur après avoir vérifié l'ancien. Seul le hash
+     * BCrypt du nouveau mot de passe est enregistré. Les saisies doivent avoir été validées.
+     *
+     * @param utilisateurId identifiant de l'utilisateur, pris dans la session et jamais dans la requête
+     * @throws RegleMetierException {@link #ANCIEN_MOT_DE_PASSE_INCORRECT} si l'ancien mot de passe
+     *         est faux ; « Compte introuvable. » si l'utilisateur n'existe pas
+     */
     public void changerMotDePasse(Long utilisateurId, String ancien, String nouveau) {
         Tx.run(em -> {
             Utilisateur utilisateur = utilisateurDao.findById(utilisateurId)
@@ -124,10 +171,12 @@ public class CompteService {
         });
     }
 
+    /** Téléphone sans espaces autour ; vide devient {@code null}. */
     private static String telephoneOuNull(String telephone) {
         return telephone == null || telephone.isBlank() ? null : telephone.trim();
     }
 
+    /** E-mail enregistré en minuscules et sans espaces. */
     static String normaliserEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }

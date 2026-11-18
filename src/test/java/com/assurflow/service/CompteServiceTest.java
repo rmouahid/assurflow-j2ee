@@ -19,6 +19,7 @@ import com.assurflow.model.Client;
 import com.assurflow.model.Role;
 import com.assurflow.model.Utilisateur;
 import com.assurflow.service.dto.InscriptionDemande;
+import com.assurflow.service.dto.PersonnelDemande;
 import com.assurflow.service.dto.ProfilDemande;
 import com.assurflow.util.JpaUtil;
 import jakarta.persistence.EntityManager;
@@ -315,5 +316,43 @@ class CompteServiceTest {
 
         assertEquals("Compte introuvable.", erreur.getMessage());
         verify(utilisateurDao, never()).save(any());
+    }
+
+    private static PersonnelDemande personnel(Role role) {
+        return new PersonnelDemande(" Lea.Durand@AssurFlow.fr ", " Durand ", "Léa", null, role, "agent2026");
+    }
+
+    @Test
+    void creerPersonnelCreeUnAgentActifAvecSonMotDePasseHache() {
+        Utilisateur agent = service.creerPersonnel(personnel(Role.AGENT));
+
+        assertEquals("lea.durand@assurflow.fr", agent.getEmail());
+        assertEquals("Durand", agent.getNom());
+        assertEquals(Role.AGENT, agent.getRole());
+        assertTrue(agent.isActif());
+        assertTrue(BCrypt.checkpw("agent2026", agent.getMotDePasseHash()));
+        verify(utilisateurDao).save(agent);
+        verify(tx).commit();
+    }
+
+    @Test
+    void creerPersonnelRefuseLeRoleClient() {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.creerPersonnel(personnel(Role.CLIENT)));
+
+        assertEquals("Le rôle choisi n'est pas valide.", erreur.getMessage());
+        verify(utilisateurDao, never()).save(any());
+    }
+
+    @Test
+    void creerPersonnelRefuseUnEmailDejaPris() {
+        when(utilisateurDao.existsByEmail("lea.durand@assurflow.fr")).thenReturn(true);
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.creerPersonnel(personnel(Role.ADMIN)));
+
+        assertEquals("Un compte existe déjà avec cet e-mail.", erreur.getMessage());
+        verify(utilisateurDao, never()).save(any());
+        verify(tx, never()).commit();
     }
 }

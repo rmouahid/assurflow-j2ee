@@ -6,6 +6,7 @@ import com.assurflow.model.Client;
 import com.assurflow.model.Role;
 import com.assurflow.model.Utilisateur;
 import com.assurflow.service.dto.InscriptionDemande;
+import com.assurflow.service.dto.PersonnelDemande;
 import com.assurflow.service.dto.ProfilDemande;
 import com.assurflow.util.Tx;
 import java.util.Locale;
@@ -30,6 +31,9 @@ public class CompteService {
 
     /** Message affiché sous le champ « ancien » quand l'ancien mot de passe est faux. */
     public static final String ANCIEN_MOT_DE_PASSE_INCORRECT = "L'ancien mot de passe est incorrect.";
+
+    /** Message quand l'admin essaie de créer autre chose qu'un agent ou un admin. */
+    public static final String ROLE_INVALIDE = "Le rôle choisi n'est pas valide.";
 
     private static final int COUT_BCRYPT = 10;
 
@@ -87,6 +91,34 @@ public class CompteService {
             client.setVille(d.ville().trim());
             client.setDateNaissance(d.dateNaissance());
             return clientDao.save(client);
+        });
+    }
+
+    /**
+     * Crée un compte agent ou administrateur, actif, à la demande d'un admin. La demande
+     * doit avoir été validée.
+     *
+     * @throws RegleMetierException si le rôle n'est ni AGENT ni ADMIN, ou si l'e-mail est déjà pris
+     */
+    public Utilisateur creerPersonnel(PersonnelDemande d) {
+        if (d.role() != Role.AGENT && d.role() != Role.ADMIN) {
+            throw new RegleMetierException(ROLE_INVALIDE);
+        }
+        return Tx.call(em -> {
+            String email = normaliserEmail(d.email());
+            if (utilisateurDao.existsByEmail(email)) {
+                throw new RegleMetierException(EMAIL_DEJA_UTILISE);
+            }
+            Utilisateur utilisateur = new Utilisateur();
+            utilisateur.setEmail(email);
+            utilisateur.setMotDePasseHash(BCrypt.hashpw(d.motDePasse(), BCrypt.gensalt(COUT_BCRYPT)));
+            utilisateur.setNom(d.nom().trim());
+            utilisateur.setPrenom(d.prenom().trim());
+            utilisateur.setTelephone(telephoneOuNull(d.telephone()));
+            utilisateur.setRole(d.role());
+            utilisateur.setActif(true);
+            utilisateurDao.save(utilisateur);
+            return utilisateur;
         });
     }
 

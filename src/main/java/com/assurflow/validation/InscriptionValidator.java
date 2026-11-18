@@ -50,8 +50,7 @@ public class InscriptionValidator {
         }
 
         String motDePasse = d.motDePasse();
-        if (motDePasse == null || motDePasse.length() < 8
-                || !LETTRE.matcher(motDePasse).find() || !CHIFFRE.matcher(motDePasse).find()) {
+        if (!motDePasseValide(motDePasse)) {
             erreurs.put("motDePasse", MOT_DE_PASSE);
         }
         if (motDePasse != null && !motDePasse.equals(confirmation)) {
@@ -96,6 +95,15 @@ public class InscriptionValidator {
         } else if (naissance.plusYears(18).isAfter(aujourdhui)) {
             erreurs.put("dateNaissance", MAJEUR);
         }
+    }
+
+    /**
+     * Règle du mot de passe, commune à l'inscription et au changement de mot de passe
+     * ({@code MotDePasseValidator}) : au moins 8 caractères, dont une lettre et un chiffre.
+     */
+    static boolean motDePasseValide(String motDePasse) {
+        return motDePasse != null && motDePasse.length() >= 8
+                && LETTRE.matcher(motDePasse).find() && CHIFFRE.matcher(motDePasse).find();
     }
 
     private static boolean vide(String valeur) {

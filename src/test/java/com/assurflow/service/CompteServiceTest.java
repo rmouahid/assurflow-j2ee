@@ -1,6 +1,7 @@
 package com.assurflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -259,5 +260,60 @@ class CompteServiceTest {
         assertNull(service.clientIdDe(compte(true, Role.AGENT)));
         assertNull(service.clientIdDe(compte(true, Role.ADMIN)));
         verify(clientDao).findByUtilisateurId(7L);
+    }
+
+    @Test
+    void changerMotDePasseEnregistreUnNouveauHashDifferentEtVerifiable() {
+        Utilisateur utilisateur = compte(true, Role.CLIENT);
+        String ancienHash = utilisateur.getMotDePasseHash();
+        when(utilisateurDao.findById(7L)).thenReturn(Optional.of(utilisateur));
+
+        service.changerMotDePasse(7L, "secret123", "nouveau456");
+
+        String hash = utilisateur.getMotDePasseHash();
+        assertNotEquals(ancienHash, hash);
+        assertNotEquals("nouveau456", hash);
+        assertTrue(BCrypt.checkpw("nouveau456", hash));
+        assertFalse(BCrypt.checkpw("secret123", hash));
+        verify(utilisateurDao).save(utilisateur);
+        verify(tx).commit();
+    }
+
+    @Test
+    void changerMotDePasseRefuseUnAncienMotDePasseFauxEtNEnregistreRien() {
+        Utilisateur utilisateur = compte(true, Role.CLIENT);
+        String ancienHash = utilisateur.getMotDePasseHash();
+        when(utilisateurDao.findById(7L)).thenReturn(Optional.of(utilisateur));
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.changerMotDePasse(7L, "mauvais1", "nouveau456"));
+
+        assertEquals("L'ancien mot de passe est incorrect.", erreur.getMessage());
+        assertEquals(ancienHash, utilisateur.getMotDePasseHash());
+        verify(utilisateurDao, never()).save(any());
+        verify(tx, never()).commit();
+    }
+
+    @Test
+    void apresLeChangementLaConnexionMarcheAvecLeNouveauEtEchoueAvecLAncien() {
+        Utilisateur utilisateur = compte(true, Role.CLIENT);
+        when(utilisateurDao.findById(7L)).thenReturn(Optional.of(utilisateur));
+        when(utilisateurDao.findByEmail("jean@mail.fr")).thenReturn(Optional.of(utilisateur));
+
+        service.changerMotDePasse(7L, "secret123", "nouveau456");
+
+        assertSame(utilisateur, service.authentifier("jean@mail.fr", "nouveau456"));
+        assertThrows(RegleMetierException.class, () -> service.authentifier("jean@mail.fr", "secret123"));
+    }
+
+    @Test
+    void changerMotDePasseRefuseUnCompteInconnu() {
+        when(utilisateurDao.findById(99L)).thenReturn(Optional.empty());
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.changerMotDePasse(99L, "secret123", "nouveau456"));
+
+        assertEquals("Compte introuvable.", erreur.getMessage());
+        verify(utilisateurDao, never()).save(any());
     }
 }

@@ -13,8 +13,9 @@ import java.util.Optional;
 import org.mindrot.jbcrypt.BCrypt;
 
 /**
- * Comptes utilisateurs : inscription et profil d'un client, authentification. Le mot
- * de passe n'est jamais enregistré en clair, seulement son hash BCrypt.
+ * Comptes utilisateurs : inscription et profil d'un client, authentification, changement
+ * de mot de passe. Le mot de passe n'est jamais enregistré en clair, seulement son hash
+ * BCrypt.
  */
 public class CompteService {
 
@@ -26,6 +27,9 @@ public class CompteService {
 
     /** Message d'un compte dont le mot de passe est bon mais que l'administrateur a désactivé. */
     public static final String COMPTE_DESACTIVE = "Ce compte est désactivé.";
+
+    /** Message affiché sous le champ « ancien » quand l'ancien mot de passe est faux. */
+    public static final String ANCIEN_MOT_DE_PASSE_INCORRECT = "L'ancien mot de passe est incorrect.";
 
     private static final int COUT_BCRYPT = 10;
 
@@ -144,6 +148,26 @@ public class CompteService {
             client.setDateNaissance(d.dateNaissance());
             utilisateurDao.save(utilisateur);
             return clientDao.save(client);
+        });
+    }
+
+    /**
+     * Change le mot de passe d'un utilisateur après avoir vérifié l'ancien. Seul le hash
+     * BCrypt du nouveau mot de passe est enregistré. Les saisies doivent avoir été validées.
+     *
+     * @param utilisateurId identifiant de l'utilisateur, pris dans la session et jamais dans la requête
+     * @throws RegleMetierException {@link #ANCIEN_MOT_DE_PASSE_INCORRECT} si l'ancien mot de passe
+     *         est faux ; « Compte introuvable. » si l'utilisateur n'existe pas
+     */
+    public void changerMotDePasse(Long utilisateurId, String ancien, String nouveau) {
+        Tx.run(em -> {
+            Utilisateur utilisateur = utilisateurDao.findById(utilisateurId)
+                    .orElseThrow(() -> new RegleMetierException("Compte introuvable."));
+            if (ancien == null || !BCrypt.checkpw(ancien, utilisateur.getMotDePasseHash())) {
+                throw new RegleMetierException(ANCIEN_MOT_DE_PASSE_INCORRECT);
+            }
+            utilisateur.setMotDePasseHash(BCrypt.hashpw(nouveau, BCrypt.gensalt(COUT_BCRYPT)));
+            utilisateurDao.save(utilisateur);
         });
     }
 

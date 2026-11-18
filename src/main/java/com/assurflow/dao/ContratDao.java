@@ -32,6 +32,20 @@ public class ContratDao extends HibernateGenericDao<Contrat> {
                 .getResultList();
     }
 
+    /**
+     * Renvoie les contrats du client {@code clientId}, du plus récent au plus ancien,
+     * avec leur type déjà chargé, pour la fiche client de l'agent.
+     */
+    public List<Contrat> findByClientAvecType(Long clientId) {
+        return em().createQuery(
+                        "SELECT c FROM Contrat c JOIN FETCH c.typeAssurance"
+                                + " WHERE c.client.id = :clientId"
+                                + " ORDER BY c.dateCreation DESC, c.id DESC",
+                        Contrat.class)
+                .setParameter("clientId", clientId)
+                .getResultList();
+    }
+
     /** Renvoie le contrat de numéro {@code numero} ({@code CTR-2026-000001}). */
     public Optional<Contrat> findByNumero(String numero) {
         if (numero == null) {

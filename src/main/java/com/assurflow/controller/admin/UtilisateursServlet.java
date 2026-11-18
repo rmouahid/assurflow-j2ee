@@ -4,8 +4,12 @@ import com.assurflow.controller.BaseServlet;
 import com.assurflow.dao.UtilisateurDao;
 import com.assurflow.model.Role;
 import com.assurflow.model.Utilisateur;
+import com.assurflow.service.CompteService;
+import com.assurflow.service.RegleMetierException;
+import com.assurflow.service.dto.PersonnelDemande;
 import com.assurflow.util.Page;
 import com.assurflow.util.Params;
+import com.assurflow.validation.PersonnelValidator;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,27 +23,88 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Gestion des utilisateurs par l'administrateur. Pour l'instant, seulement la liste
- * {@code /admin/utilisateurs} avec la recherche, les filtres {@code q}, {@code role},
- * {@code actif} et la pagination.
+ * Gestion des utilisateurs par l'administrateur : la liste {@code /admin/utilisateurs}
+ * (recherche, filtres {@code q}, {@code role}, {@code actif} et pagination) et la création
+ * d'un compte agent ou admin sur {@code /admin/utilisateurs/nouveau}.
  */
 @WebServlet("/admin/utilisateurs/*")
 public class UtilisateursServlet extends BaseServlet {
 
     private static final String VUE_LISTE = "admin/utilisateurs";
+    private static final String VUE_FORMULAIRE = "admin/utilisateur-form";
     private static final DateTimeFormatter FORMAT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
+    /** Rôles proposés à la création : jamais CLIENT, un client s'inscrit lui-même. */
+    private static final List<Role> ROLES_PERSONNEL = List.of(Role.AGENT, Role.ADMIN);
+
     private final UtilisateurDao utilisateurDao = new UtilisateurDao();
+    private final CompteService compteService = new CompteService();
+    private final PersonnelValidator personnelValidator = new PersonnelValidator();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
-        // la fiche et la création arrivent avec les tâches suivantes
-        if (!segments(req).isEmpty()) {
+        List<String> segments = segments(req);
+        if (segments.isEmpty()) {
+            afficherListe(req, resp);
+        } else if (segments.equals(List.of("nouveau"))) {
+            afficherFormulaire(req, resp, new LinkedHashMap<>(), new LinkedHashMap<>());
+        } else {
+            // la fiche d'un compte arrive avec la tâche suivante
+            notFound(resp);
+        }
+    }
+
+    /** {@code POST /admin/utilisateurs/nouveau} : création d'un compte agent ou admin. */
+    @Override
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp)
+            throws ServletException, IOException {
+        if (!segments(req).equals(List.of("nouveau"))) {
             notFound(resp);
             return;
         }
-        afficherListe(req, resp);
+
+        PersonnelDemande demande = new PersonnelDemande(
+                Params.texte(req.getParameter("email")),
+                Params.texte(req.getParameter("nom")),
+                Params.texte(req.getParameter("prenom")),
+                Params.texte(req.getParameter("telephone")),
+                role(req.getParameter("role")),
+                motDePasse(req.getParameter("motDePasse")));
+
+        Map<String, String> erreurs = personnelValidator.valider(demande);
+        if (!erreurs.containsKey("email") && compteService.emailExiste(demande.email())) {
+            erreurs.put("email", CompteService.EMAIL_DEJA_UTILISE);
+        }
+        if (erreurs.isEmpty()) {
+            try {
+                compteService.creerPersonnel(demande);
+                flash(req, "success", "Le compte a été créé.");
+                redirect(req, resp, "/admin/utilisateurs");
+                return;
+            } catch (RegleMetierException e) {
+                // e-mail pris entre-temps, ou rôle refusé par le service
+                String champ = CompteService.ROLE_INVALIDE.equals(e.getMessage()) ? "role" : "email";
+                erreurs.put(champ, e.getMessage());
+            }
+        }
+
+        // on réaffiche ce qui a été saisi, sauf le mot de passe
+        Map<String, String> valeurs = new LinkedHashMap<>();
+        for (String champ : List.of("email", "nom", "prenom", "telephone", "role")) {
+            String brut = req.getParameter(champ);
+            valeurs.put(champ, brut == null ? "" : brut.trim());
+        }
+        afficherFormulaire(req, resp, valeurs, erreurs);
+    }
+
+    private void afficherFormulaire(HttpServletRequest req, HttpServletResponse resp,
+                                    Map<String, String> valeurs, Map<String, String> erreurs)
+            throws ServletException, IOException {
+        req.setAttribute("valeurs", valeurs);
+        req.setAttribute("erreurs", erreurs);
+        req.setAttribute("roles", ROLES_PERSONNEL);
+        render(req, resp, VUE_FORMULAIRE);
     }
 
     private void afficherListe(HttpServletRequest req, HttpServletResponse resp)
@@ -90,6 +155,11 @@ public class UtilisateursServlet extends BaseServlet {
             return false;
         }
         return null;
+    }
+
+    /** Mot de passe tel que saisi (les espaces comptent) ; vide devient {@code null}. */
+    private static String motDePasse(String brut) {
+        return brut == null || brut.isEmpty() ? null : brut;
     }
 
     /** {@code ?q=…&role=…} avec les filtres renseignés, encodés ; vide s'il n'y en a pas. */

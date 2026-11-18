@@ -6,6 +6,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+/**
+ * Règles du formulaire d'inscription (issue « un visiteur peut créer un compte client »).
+ * L'unicité de l'e-mail demande la base : elle est vérifiée par la servlet.
+ */
 public class InscriptionValidator {
 
     static final String EMAIL_OBLIGATOIRE = "L'e-mail est obligatoire.";
@@ -28,6 +32,10 @@ public class InscriptionValidator {
     private static final Pattern FORMAT_TELEPHONE = Pattern.compile("^[0-9 +.-]{6,20}$");
     private static final Pattern FORMAT_CODE_POSTAL = Pattern.compile("^[0-9]{5}$");
 
+    /**
+     * Valide la demande ; renvoie les erreurs par nom de champ ({@code email},
+     * {@code confirmation}…), dans l'ordre du formulaire. Vide si tout est valide.
+     */
     public Map<String, String> valider(InscriptionDemande d, String confirmation) {
         return valider(d, confirmation, LocalDate.now());
     }
@@ -54,6 +62,12 @@ public class InscriptionValidator {
         return erreurs;
     }
 
+    /**
+     * Règles de l'identité et de l'adresse, communes à l'inscription et à « Mon profil »
+     * ({@code ProfilValidator}) : mêmes champs, mêmes messages. Ajoute les erreurs à
+     * {@code erreurs} dans l'ordre du formulaire : nom, prénom, téléphone, adresse, code
+     * postal, ville, date de naissance.
+     */
     static void validerIdentiteEtAdresse(Map<String, String> erreurs, String nom, String prenom,
                                          String telephone, String adresse, String codePostal,
                                          String ville, LocalDate naissance, LocalDate aujourdhui) {
@@ -83,6 +97,10 @@ public class InscriptionValidator {
         }
     }
 
+    /**
+     * Règle du mot de passe, commune à l'inscription et au changement de mot de passe
+     * ({@code MotDePasseValidator}) : au moins 8 caractères, dont une lettre et un chiffre.
+     */
     static boolean motDePasseValide(String motDePasse) {
         return motDePasse != null && motDePasse.length() >= 8
                 && LETTRE.matcher(motDePasse).find() && CHIFFRE.matcher(motDePasse).find();

@@ -2,6 +2,11 @@
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <c:set var="titre" value="Changer mon mot de passe"/>
 <%@ include file="/WEB-INF/views/common/_entete.jsp" %>
+<%--
+  « Changer mon mot de passe ». La validation est faite par MotDePasseValidator et
+  CompteService : la page affiche ${erreurs.<champ>} sous le champ concerné. Les mots de
+  passe ne sont jamais réaffichés : les champs n'ont pas d'attribut value.
+--%>
 <div class="row justify-content-center">
   <div class="col-lg-6">
     <h1 class="h3 mb-4">Changer mon mot de passe</h1>

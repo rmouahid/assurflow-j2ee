@@ -40,4 +40,14 @@ public class GarantieDao extends HibernateGenericDao<Garantie> {
                 .setParameter("garantieId", garantieId)
                 .getSingleResult() > 0;
     }
+
+    /**
+     * Retire la garantie {@code garantieId} des garanties disponibles de tous les
+     * types d'assurance ; à faire avant de la supprimer.
+     */
+    public void retirerDesTypes(Long garantieId) {
+        em().createNativeQuery("DELETE FROM type_assurance_garantie WHERE garantie_id = :garantieId")
+                .setParameter("garantieId", garantieId)
+                .executeUpdate();
+    }
 }

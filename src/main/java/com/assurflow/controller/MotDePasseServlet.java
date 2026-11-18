@@ -11,6 +11,13 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/**
+ * « Changer mon mot de passe » : l'utilisateur connecté saisit son ancien mot de passe,
+ * le nouveau et sa confirmation.
+ *
+ * <p>Le compte modifié est toujours celui de la session. Les mots de passe sont lus tels
+ * quels (sans {@code Params.texte}, qui retirerait les espaces) et ne sont jamais réaffichés.
+ */
 @WebServlet("/client/profil/mot-de-passe")
 public class MotDePasseServlet extends BaseServlet {
 

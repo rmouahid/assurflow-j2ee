@@ -355,4 +355,79 @@ class CompteServiceTest {
         verify(utilisateurDao, never()).save(any());
         verify(tx, never()).commit();
     }
+
+    @Test
+    void changerRoleFaitPasserUnAgentAdmin() {
+        Utilisateur agent = compte(true, Role.AGENT);
+        when(utilisateurDao.findById(7L)).thenReturn(Optional.of(agent));
+
+        service.changerRole(1L, 7L, Role.ADMIN);
+
+        assertEquals(Role.ADMIN, agent.getRole());
+        verify(utilisateurDao).save(agent);
+        verify(tx).commit();
+    }
+
+    @Test
+    void unAdminNePeutPasChangerSonPropreRole() {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.changerRole(7L, 7L, Role.AGENT));
+
+        assertEquals("Vous ne pouvez pas modifier votre propre rôle.", erreur.getMessage());
+        verify(utilisateurDao, never()).save(any());
+    }
+
+    @Test
+    void leRoleDUnClientNeChangePas() {
+        Utilisateur client = compte(true, Role.CLIENT);
+        when(utilisateurDao.findById(7L)).thenReturn(Optional.of(client));
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.changerRole(1L, 7L, Role.AGENT));
+
+        assertEquals("Le rôle d'un client ne peut pas être modifié.", erreur.getMessage());
+        assertEquals(Role.CLIENT, client.getRole());
+        verify(utilisateurDao, never()).save(any());
+    }
+
+    @Test
+    void onNePeutPasDonnerLeRoleClient() {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.changerRole(1L, 7L, Role.CLIENT));
+
+        assertEquals("Le rôle choisi n'est pas valide.", erreur.getMessage());
+    }
+
+    @Test
+    void unAdminNePeutPasDesactiverSonPropreCompte() {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.changerEtat(7L, 7L, false));
+
+        assertEquals("Vous ne pouvez pas désactiver votre propre compte.", erreur.getMessage());
+        verify(utilisateurDao, never()).save(any());
+    }
+
+    @Test
+    void unCompteDesactiveNePeutPlusSeConnecter() {
+        Utilisateur agent = compte(true, Role.AGENT);
+        when(utilisateurDao.findById(7L)).thenReturn(Optional.of(agent));
+        when(utilisateurDao.findByEmail("jean@mail.fr")).thenReturn(Optional.of(agent));
+
+        service.changerEtat(1L, 7L, false);
+
+        assertFalse(agent.isActif());
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.authentifier("jean@mail.fr", "secret123"));
+        assertEquals("Ce compte est désactivé.", erreur.getMessage());
+    }
+
+    @Test
+    void changerEtatRefuseUnCompteInconnu() {
+        when(utilisateurDao.findById(99L)).thenReturn(Optional.empty());
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.changerEtat(1L, 99L, true));
+
+        assertEquals("Compte introuvable.", erreur.getMessage());
+    }
 }

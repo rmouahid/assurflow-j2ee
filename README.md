@@ -107,7 +107,8 @@ L'application lit sa configuration dans des variables d'environnement :
 | `DB_PASSWORD` | Mot de passe de la base | `assurflow` |
 | `UPLOAD_DIR` | Dossier des pièces justificatives (chemin absolu conseillé) | `./uploads` |
 | `AI_API_KEY` | Clé du fournisseur d'IA ; sans clé, l'assistant affiche « non configuré » | vide |
-| `AI_MODEL` | Modèle d'IA utilisé | vide |
+| `AI_MODEL` | Modèle d'IA utilisé | `llama-3.3-70b-versatile` |
+| `AI_BASE_URL` | Adresse de l'API du fournisseur d'IA (voir [Assistant IA](#assistant-ia)) | `https://api.groq.com/openai/v1` |
 
 **Avec la base créée comme ci-dessus, il n'y a rien à configurer** : les valeurs par défaut suffisent.
 
@@ -179,6 +180,25 @@ Ouvrir <http://localhost:8080/assurflow/>. Le nom du fichier fixe l'adresse : `a
 Pour arrêter Tomcat : `bin/shutdown.sh` (ou `bin\shutdown.bat`). Après une modification du code,
 reconstruire avec `mvn -B package` et recopier le fichier `assurflow.war` : Tomcat redéploie
 l'application tout seul.
+
+## Assistant IA
+
+L'assistant appelle une API « Chat Completions » au format OpenAI. Le fournisseur retenu est
+**Groq**, dont l'offre gratuite suffit pour le projet : créer une clé sur
+<https://console.groq.com/keys> et la mettre dans `AI_API_KEY` (fichier `.env` avec Docker).
+
+Sans clé, l'application démarre et tout fonctionne ; seul l'assistant affiche « L'assistant n'est
+pas configuré. ». La clé n'est jamais écrite dans les journaux.
+
+Le même format est proposé par d'autres fournisseurs : il suffit de changer `AI_BASE_URL` et
+`AI_MODEL`, sans toucher au code.
+
+| Fournisseur | `AI_BASE_URL` | Exemple de `AI_MODEL` |
+|---|---|---|
+| Groq (par défaut) | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
+| Mistral | `https://api.mistral.ai/v1` | `mistral-small-latest` |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | un modèle Gemini de la documentation du fournisseur |
+| Ollama (local, sans clé réelle : mettre n'importe quelle valeur) | `http://localhost:11434/v1` | `llama3.1` |
 
 ## Comptes de démo
 

@@ -1,6 +1,7 @@
 package com.assurflow.controller.admin;
 
 import com.assurflow.controller.BaseServlet;
+import com.assurflow.controller.UtilisateurSession;
 import com.assurflow.dao.UtilisateurDao;
 import com.assurflow.model.Role;
 import com.assurflow.model.Utilisateur;
@@ -21,17 +22,20 @@ import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Gestion des utilisateurs par l'administrateur : la liste {@code /admin/utilisateurs}
- * (recherche, filtres {@code q}, {@code role}, {@code actif} et pagination) et la création
- * d'un compte agent ou admin sur {@code /admin/utilisateurs/nouveau}.
+ * (recherche, filtres {@code q}, {@code role}, {@code actif} et pagination), la création
+ * d'un compte agent ou admin sur {@code /admin/utilisateurs/nouveau} et la fiche
+ * {@code /admin/utilisateurs/{id}} (changement de rôle, activation, désactivation).
  */
 @WebServlet("/admin/utilisateurs/*")
 public class UtilisateursServlet extends BaseServlet {
 
     private static final String VUE_LISTE = "admin/utilisateurs";
     private static final String VUE_FORMULAIRE = "admin/utilisateur-form";
+    private static final String VUE_FICHE = "admin/utilisateur";
     private static final DateTimeFormatter FORMAT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     /** Rôles proposés à la création : jamais CLIENT, un client s'inscrit lui-même. */
@@ -49,17 +53,27 @@ public class UtilisateursServlet extends BaseServlet {
             afficherListe(req, resp);
         } else if (segments.equals(List.of("nouveau"))) {
             afficherFormulaire(req, resp, new LinkedHashMap<>(), new LinkedHashMap<>());
+        } else if (segments.size() == 1) {
+            afficherFiche(req, resp, Params.entier(segments.get(0)));
         } else {
-            // la fiche d'un compte arrive avec la tâche suivante
             notFound(resp);
         }
     }
 
-    /** {@code POST /admin/utilisateurs/nouveau} : création d'un compte agent ou admin. */
+    /**
+     * {@code POST /admin/utilisateurs/nouveau} : création d'un compte agent ou admin ;
+     * {@code POST /admin/utilisateurs/{id}/role}, {@code /activer}, {@code /desactiver} :
+     * actions sur un compte.
+     */
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
-        if (!segments(req).equals(List.of("nouveau"))) {
+        List<String> segments = segments(req);
+        if (segments.size() == 2) {
+            agir(req, resp, Params.entier(segments.get(0)), segments.get(1));
+            return;
+        }
+        if (!segments.equals(List.of("nouveau"))) {
             notFound(resp);
             return;
         }
@@ -96,6 +110,54 @@ public class UtilisateursServlet extends BaseServlet {
             valeurs.put(champ, brut == null ? "" : brut.trim());
         }
         afficherFormulaire(req, resp, valeurs, erreurs);
+    }
+
+    /** {@code /admin/utilisateurs/{id}} : fiche du compte, avec les actions sur le rôle et l'état. */
+    private void afficherFiche(HttpServletRequest req, HttpServletResponse resp, Long id)
+            throws ServletException, IOException {
+        Optional<Utilisateur> utilisateur = id == null ? Optional.empty() : utilisateurDao.findById(id);
+        if (utilisateur.isEmpty()) {
+            notFound(resp);
+            return;
+        }
+        UtilisateurSession connecte = utilisateurCourant(req);
+        req.setAttribute("utilisateur", utilisateur.get());
+        // sur sa propre fiche, l'admin ne voit ni le formulaire de rôle ni celui d'état
+        req.setAttribute("estMoi", connecte != null && id.equals(connecte.id()));
+        req.setAttribute("roles", ROLES_PERSONNEL);
+        req.setAttribute("formatDate", FORMAT_DATE);
+        render(req, resp, VUE_FICHE);
+    }
+
+    /**
+     * Action sur un compte : changement de rôle, activation ou désactivation. Les refus du
+     * service (son propre compte, un client…) s'affichent en message sur la fiche.
+     */
+    private void agir(HttpServletRequest req, HttpServletResponse resp, Long id, String action)
+            throws IOException {
+        if (id == null || !List.of("role", "activer", "desactiver").contains(action)) {
+            notFound(resp);
+            return;
+        }
+        UtilisateurSession connecte = utilisateurCourant(req);
+        Long adminId = connecte == null ? null : connecte.id();
+        try {
+            if (action.equals("role")) {
+                compteService.changerRole(adminId, id, role(req.getParameter("role")));
+                flash(req, "success", "Le rôle a été modifié.");
+            } else {
+                boolean actif = action.equals("activer");
+                compteService.changerEtat(adminId, id, actif);
+                flash(req, "success", actif ? "Le compte a été activé." : "Le compte a été désactivé.");
+            }
+        } catch (RegleMetierException e) {
+            if (CompteService.COMPTE_INTROUVABLE.equals(e.getMessage())) {
+                notFound(resp);
+                return;
+            }
+            flash(req, "danger", e.getMessage());
+        }
+        redirect(req, resp, "/admin/utilisateurs/" + id);
     }
 
     private void afficherFormulaire(HttpServletRequest req, HttpServletResponse resp,

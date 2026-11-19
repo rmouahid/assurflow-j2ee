@@ -1,6 +1,7 @@
 package com.assurflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -86,6 +87,78 @@ class PaiementServiceTest {
 
     private static List<BigDecimal> montants(List<Paiement> echeances) {
         return echeances.stream().map(Paiement::getMontant).toList();
+    }
+
+    @Test
+    void resumeCalculeLesTotauxEtClasseLesPaiements() {
+        LocalDate aujourdhui = LocalDate.of(2026, 1, 15);
+        Paiement payeCetteAnnee = echeance("19.00", StatutPaiement.PAYE, aujourdhui.minusMonths(1));
+        payeCetteAnnee.setDatePaiement(aujourdhui.minusDays(9));
+        Paiement payeAnneePrecedente = echeance("20.00", StatutPaiement.PAYE, aujourdhui.minusDays(10));
+        payeAnneePrecedente.setDatePaiement(aujourdhui.minusYears(1));
+        Paiement enRetard = echeance("30.00", StatutPaiement.EN_ATTENTE, aujourdhui.minusDays(1));
+        Paiement pourAujourdhui = echeance("40.00", StatutPaiement.EN_ATTENTE, aujourdhui);
+        Paiement aVenir = echeance("50.00", StatutPaiement.EN_ATTENTE, aujourdhui.plusDays(1));
+        Paiement annule = echeance("60.00", StatutPaiement.ANNULE, aujourdhui.plusDays(2));
+        when(paiementDao.findByClient(12L)).thenReturn(
+                List.of(payeCetteAnnee, payeAnneePrecedente, enRetard, pourAujourdhui, aVenir, annule));
+
+        PaiementService.ResumeClient resume = service.resumeClient(12L, null, aujourdhui);
+
+        assertEquals(new BigDecimal("19.00"), resume.totalPayeAnnee());
+        assertEquals(new BigDecimal("120.00"), resume.montantEnAttente());
+        assertEquals(aujourdhui, resume.prochaineEcheance());
+        assertEquals(1, resume.nombreEnRetard());
+        assertEquals(List.of(pourAujourdhui, aVenir), resume.prochainesEcheances());
+        assertEquals(List.of(enRetard), resume.enRetard());
+        assertEquals(List.of(payeCetteAnnee, payeAnneePrecedente), resume.payes());
+        assertEquals(List.of(annule, aVenir, pourAujourdhui, enRetard, payeAnneePrecedente, payeCetteAnnee),
+                resume.historique());
+    }
+
+    @Test
+    void resumeConserveUnPaiementSansDateSansLeCompterDansLeTotalAnnuel() {
+        LocalDate aujourdhui = LocalDate.of(2026, 1, 15);
+        Paiement sansDate = echeance("19.00", StatutPaiement.PAYE, aujourdhui.minusDays(2));
+        sansDate.setDatePaiement(null);
+        Paiement dateRenseignee = echeance("27.00", StatutPaiement.PAYE, aujourdhui.minusDays(1));
+        when(paiementDao.findByClient(12L)).thenReturn(List.of(sansDate, dateRenseignee));
+
+        PaiementService.ResumeClient resume = service.resumeClient(12L, null, aujourdhui);
+
+        assertEquals(new BigDecimal("27.00"), resume.totalPayeAnnee());
+        assertEquals(List.of(dateRenseignee, sansDate), resume.payes());
+        assertEquals(List.of(dateRenseignee, sansDate), resume.historique());
+    }
+
+    @Test
+    void filtreLeResumeParContratParmiLesPaiementsDuClient() {
+        Paiement selectionne = echeance("30.00", StatutPaiement.EN_ATTENTE, DEBUT);
+        selectionne.setContrat(contrat("30.00", FrequencePaiement.ANNUELLE, DEBUT));
+        Paiement autre = echeance("70.00", StatutPaiement.EN_ATTENTE, DEBUT.plusDays(1));
+        Contrat autreContrat = contrat("70.00", FrequencePaiement.ANNUELLE, DEBUT);
+        autreContrat.setId(8L);
+        autre.setContrat(autreContrat);
+        when(paiementDao.findByClient(12L)).thenReturn(List.of(selectionne, autre));
+
+        PaiementService.ResumeClient resume = service.resumeClient(12L, 7L, DEBUT);
+
+        assertEquals(List.of(selectionne), resume.historique());
+        assertEquals(List.of(selectionne), resume.prochainesEcheances());
+        assertEquals(new BigDecimal("30.00"), resume.montantEnAttente());
+    }
+
+    @Test
+    void resumeSansPaiement() {
+        when(paiementDao.findByClient(12L)).thenReturn(List.of());
+
+        PaiementService.ResumeClient resume = service.resumeClient(12L);
+
+        assertEquals(BigDecimal.ZERO, resume.totalPayeAnnee());
+        assertEquals(BigDecimal.ZERO, resume.montantEnAttente());
+        assertNull(resume.prochaineEcheance());
+        assertEquals(0, resume.nombreEnRetard());
+        assertTrue(resume.historique().isEmpty());
     }
 
     @Test

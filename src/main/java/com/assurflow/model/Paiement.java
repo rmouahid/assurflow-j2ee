@@ -52,9 +52,13 @@ public class Paiement extends BaseEntity {
      * Calculé, non enregistré ; lisible en JSP par {@code ${paiement.enRetard}}.
      */
     public boolean isEnRetard() {
+        return estEnRetardLe(LocalDate.now());
+    }
+
+    public boolean estEnRetardLe(LocalDate date) {
         return statut == StatutPaiement.EN_ATTENTE
                 && dateEcheance != null
-                && dateEcheance.isBefore(LocalDate.now());
+                && dateEcheance.isBefore(date);
     }
 
     public String getReference() {

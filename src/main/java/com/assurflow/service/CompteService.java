@@ -35,6 +35,14 @@ public class CompteService {
     /** Message quand l'admin essaie de créer autre chose qu'un agent ou un admin. */
     public static final String ROLE_INVALIDE = "Le rôle choisi n'est pas valide.";
 
+    /** Message quand le compte visé n'existe pas. */
+    public static final String COMPTE_INTROUVABLE = "Compte introuvable.";
+
+    /** Messages des refus sur son propre compte, et pour le rôle d'un client. */
+    public static final String PROPRE_ROLE = "Vous ne pouvez pas modifier votre propre rôle.";
+    public static final String PROPRE_COMPTE = "Vous ne pouvez pas désactiver votre propre compte.";
+    public static final String ROLE_CLIENT = "Le rôle d'un client ne peut pas être modifié.";
+
     private static final int COUT_BCRYPT = 10;
 
     /**
@@ -119,6 +127,49 @@ public class CompteService {
             utilisateur.setActif(true);
             utilisateurDao.save(utilisateur);
             return utilisateur;
+        });
+    }
+
+    /**
+     * Fait passer un compte d'agent à admin ou l'inverse. Un client garde son rôle (il a un
+     * profil client) et un admin ne peut pas changer le sien.
+     *
+     * @throws RegleMetierException si {@code adminId == cibleId}, si le nouveau rôle n'est ni
+     *         AGENT ni ADMIN, si le compte est un client ou s'il n'existe pas
+     */
+    public void changerRole(Long adminId, Long cibleId, Role nouveau) {
+        if (adminId != null && adminId.equals(cibleId)) {
+            throw new RegleMetierException(PROPRE_ROLE);
+        }
+        if (nouveau != Role.AGENT && nouveau != Role.ADMIN) {
+            throw new RegleMetierException(ROLE_INVALIDE);
+        }
+        Tx.run(em -> {
+            Utilisateur cible = utilisateurDao.findById(cibleId)
+                    .orElseThrow(() -> new RegleMetierException(COMPTE_INTROUVABLE));
+            if (cible.getRole() == Role.CLIENT) {
+                throw new RegleMetierException(ROLE_CLIENT);
+            }
+            cible.setRole(nouveau);
+            utilisateurDao.save(cible);
+        });
+    }
+
+    /**
+     * Active ou désactive un compte ; un compte désactivé ne peut plus se connecter
+     * (voir {@link #authentifier}). Un admin ne peut pas toucher à son propre compte.
+     *
+     * @throws RegleMetierException si {@code adminId == cibleId} ou si le compte n'existe pas
+     */
+    public void changerEtat(Long adminId, Long cibleId, boolean actif) {
+        if (adminId != null && adminId.equals(cibleId)) {
+            throw new RegleMetierException(PROPRE_COMPTE);
+        }
+        Tx.run(em -> {
+            Utilisateur cible = utilisateurDao.findById(cibleId)
+                    .orElseThrow(() -> new RegleMetierException(COMPTE_INTROUVABLE));
+            cible.setActif(actif);
+            utilisateurDao.save(cible);
         });
     }
 

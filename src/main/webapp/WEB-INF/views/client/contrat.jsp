@@ -16,6 +16,10 @@
     <c:set var="statut" value="${contrat.statut}"/>
     <%@ include file="/WEB-INF/views/common/_statut-contrat.jsp" %>
     <c:if test="${renouvelable}"><span class="badge text-bg-info">Renouvelable</span></c:if>
+    <c:if test="${contrat.statut == 'ACTIF'}">
+        <a href="${ctx}/client/sinistres/nouveau?contrat=${contrat.id}" class="btn btn-outline-primary btn-sm ms-auto">
+            Déclarer un sinistre</a>
+    </c:if>
 </div>
 
 <c:if test="${(contrat.statut == 'RESILIE' or contrat.statut == 'SUSPENDU') and not empty contrat.motifStatut}">

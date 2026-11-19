@@ -26,10 +26,10 @@ public class InscriptionValidator {
     static final String DATE_NAISSANCE = "La date de naissance n'est pas valide.";
     static final String MAJEUR = "Vous devez avoir au moins 18 ans.";
 
-    private static final Pattern FORMAT_EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    static final Pattern FORMAT_EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final Pattern LETTRE = Pattern.compile("\\p{L}");
     private static final Pattern CHIFFRE = Pattern.compile("\\d");
-    private static final Pattern FORMAT_TELEPHONE = Pattern.compile("^[0-9 +.-]{6,20}$");
+    static final Pattern FORMAT_TELEPHONE = Pattern.compile("^[0-9 +.-]{6,20}$");
     private static final Pattern FORMAT_CODE_POSTAL = Pattern.compile("^[0-9]{5}$");
 
     /**

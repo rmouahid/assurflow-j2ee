@@ -17,7 +17,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.HashSet;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -42,23 +45,43 @@ public class ContratService {
     /** Un contrat actif devient renouvelable à moins de 60 jours de sa fin (conception, 7.2). */
     public static final int DELAI_RENOUVELLEMENT_JOURS = 60;
 
+    static final String CONTRAT_INTROUVABLE = "Contrat introuvable.";
+    static final String MOTIF_OBLIGATOIRE = "Le motif est obligatoire (5 caractères minimum).";
+    static final String MOTIF_TROP_LONG = "Le motif ne doit pas dépasser 500 caractères.";
+    static final int MOTIF_MIN = 5;
+    static final int MOTIF_MAX = 500;
+
+    /**
+     * Transitions de statut autorisées (conception 7.2) ; toute autre est refusée.
+     * {@code EXPIRE} n'est atteint que par la tâche d'expiration automatique.
+     */
+    private static final Map<StatutContrat, Set<StatutContrat>> TRANSITIONS = new EnumMap<>(Map.of(
+            StatutContrat.EN_ATTENTE, EnumSet.of(StatutContrat.ACTIF, StatutContrat.RESILIE),
+            StatutContrat.ACTIF, EnumSet.of(StatutContrat.SUSPENDU, StatutContrat.RESILIE, StatutContrat.EXPIRE),
+            StatutContrat.SUSPENDU, EnumSet.of(StatutContrat.ACTIF, StatutContrat.RESILIE, StatutContrat.EXPIRE),
+            StatutContrat.EXPIRE, EnumSet.noneOf(StatutContrat.class),
+            StatutContrat.RESILIE, EnumSet.noneOf(StatutContrat.class)));
+
     private final ContratDao contratDao;
     private final ClientDao clientDao;
     private final TypeAssuranceDao typeAssuranceDao;
     private final GarantieDao garantieDao;
     private final UtilisateurDao utilisateurDao;
+    private final PaiementService paiementService;
 
     public ContratService() {
-        this(new ContratDao(), new ClientDao(), new TypeAssuranceDao(), new GarantieDao(), new UtilisateurDao());
+        this(new ContratDao(), new ClientDao(), new TypeAssuranceDao(), new GarantieDao(), new UtilisateurDao(),
+                new PaiementService());
     }
 
     ContratService(ContratDao contratDao, ClientDao clientDao, TypeAssuranceDao typeAssuranceDao,
-                   GarantieDao garantieDao, UtilisateurDao utilisateurDao) {
+                   GarantieDao garantieDao, UtilisateurDao utilisateurDao, PaiementService paiementService) {
         this.contratDao = contratDao;
         this.clientDao = clientDao;
         this.typeAssuranceDao = typeAssuranceDao;
         this.garantieDao = garantieDao;
         this.utilisateurDao = utilisateurDao;
+        this.paiementService = paiementService;
     }
 
     /**
@@ -147,6 +170,108 @@ public class ContratService {
     public boolean estRenouvelable(Contrat contrat, LocalDate aujourdhui) {
         return contrat.getStatut() == StatutContrat.ACTIF
                 && !contrat.getDateFin().isAfter(aujourdhui.plusDays(DELAI_RENOUVELLEMENT_JOURS));
+    }
+
+    /**
+     * Valide une demande : {@code EN_ATTENTE → ACTIF}. Génère les échéances de
+     * paiement ; l'agent qui valide devient l'agent du contrat s'il n'en avait pas.
+     */
+    public Contrat activer(Long id, Long agentId) {
+        return Tx.call(em -> {
+            Contrat c = changerStatut(id, EnumSet.of(StatutContrat.EN_ATTENTE), StatutContrat.ACTIF, null, false);
+            rattacherAgent(c, agentId);
+            paiementService.genererEcheances(c);
+            return contratDao.save(c);
+        });
+    }
+
+    /** Refuse une demande : {@code EN_ATTENTE → RESILIE}, motif obligatoire. */
+    public Contrat refuser(Long id, Long agentId, String motif) {
+        return Tx.call(em -> {
+            Contrat c = changerStatut(id, EnumSet.of(StatutContrat.EN_ATTENTE), StatutContrat.RESILIE, motif, true);
+            rattacherAgent(c, agentId);
+            return contratDao.save(c);
+        });
+    }
+
+    /** Suspend un contrat : {@code ACTIF → SUSPENDU}, motif obligatoire. */
+    public Contrat suspendre(Long id, Long agentId, String motif) {
+        return Tx.call(em -> contratDao.save(
+                changerStatut(id, EnumSet.of(StatutContrat.ACTIF), StatutContrat.SUSPENDU, motif, true)));
+    }
+
+    /** Réactive un contrat suspendu : {@code SUSPENDU → ACTIF} ; le motif de suspension est effacé. */
+    public Contrat reactiver(Long id, Long agentId) {
+        return Tx.call(em -> contratDao.save(
+                changerStatut(id, EnumSet.of(StatutContrat.SUSPENDU), StatutContrat.ACTIF, null, false)));
+    }
+
+    /**
+     * Résilie un contrat : {@code ACTIF} ou {@code SUSPENDU → RESILIE}, motif obligatoire.
+     * Les échéances non payées passent {@code ANNULE}.
+     */
+    public Contrat resilier(Long id, Long agentId, String motif) {
+        return Tx.call(em -> {
+            Contrat c = changerStatut(id, EnumSet.of(StatutContrat.ACTIF, StatutContrat.SUSPENDU),
+                    StatutContrat.RESILIE, motif, true);
+            paiementService.annulerEcheancesEnAttente(c);
+            return contratDao.save(c);
+        });
+    }
+
+    /**
+     * Charge le contrat et applique la transition vers {@code vers}, après vérification.
+     * Rien n'est modifié si une règle n'est pas respectée.
+     *
+     * @param depuis           statuts de départ acceptés par cette action (par exemple, seul
+     *                         {@code SUSPENDU} pour « réactiver », même si {@code EN_ATTENTE → ACTIF}
+     *                         existe aussi : c'est l'action « valider »)
+     * @param motifObligatoire vrai si le motif est exigé (il est alors enregistré sur le contrat) ;
+     *                         sinon le motif du contrat est effacé
+     */
+    private Contrat changerStatut(Long id, Set<StatutContrat> depuis, StatutContrat vers,
+                                  String motif, boolean motifObligatoire) {
+        Contrat c = contratDao.findById(id)
+                .orElseThrow(() -> new RegleMetierException(CONTRAT_INTROUVABLE));
+        StatutContrat de = c.getStatut();
+        if (!depuis.contains(de)) {
+            throw transitionImpossible(de, vers);
+        }
+        verifierTransition(de, vers);
+        c.setMotifStatut(motifObligatoire ? verifierMotif(motif) : null);
+        c.setStatut(vers);
+        return c;
+    }
+
+    /** Refuse toute transition absente du tableau {@link #TRANSITIONS}. */
+    private static void verifierTransition(StatutContrat de, StatutContrat vers) {
+        if (!TRANSITIONS.getOrDefault(de, Set.of()).contains(vers)) {
+            throw transitionImpossible(de, vers);
+        }
+    }
+
+    private static RegleMetierException transitionImpossible(StatutContrat de, StatutContrat vers) {
+        return new RegleMetierException("Transition impossible : " + de + " → " + vers + ".");
+    }
+
+    /** Motif nettoyé de ses espaces ; 5 à 500 caractères. */
+    static String verifierMotif(String motif) {
+        String texte = motif == null ? "" : motif.trim();
+        if (texte.length() < MOTIF_MIN) {
+            throw new RegleMetierException(MOTIF_OBLIGATOIRE);
+        }
+        if (texte.length() > MOTIF_MAX) {
+            throw new RegleMetierException(MOTIF_TROP_LONG);
+        }
+        return texte;
+    }
+
+    /** L'agent qui décide d'une demande devient l'agent du contrat, s'il n'en avait pas. */
+    private void rattacherAgent(Contrat c, Long agentId) {
+        if (c.getAgent() == null && agentId != null) {
+            c.setAgent(utilisateurDao.findById(agentId)
+                    .orElseThrow(() -> new RegleMetierException(AGENT_INTROUVABLE)));
+        }
     }
 
     /** Type actif, avec ses garanties disponibles chargées. */

@@ -13,6 +13,26 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Base PostgreSQL des tests qui ont besoin d'une vraie base (ex. StatistiqueDaoBaseTest) ;
+    # sans TEST_DB_URL, ces tests sont ignorés.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: assurflow_test
+          POSTGRES_USER: assurflow
+          POSTGRES_PASSWORD: assurflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U assurflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DB_URL: jdbc:postgresql://localhost:5432/assurflow_test
+      TEST_DB_USER: assurflow
+      TEST_DB_PASSWORD: assurflow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

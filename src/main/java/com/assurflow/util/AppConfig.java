@@ -16,6 +16,8 @@ public final class AppConfig {
     public static final String DB_PASSWORD = "DB_PASSWORD";
     public static final String AI_API_KEY = "AI_API_KEY";
     public static final String AI_MODEL = "AI_MODEL";
+    /** Adresse de l'API « Chat Completions » du fournisseur d'IA (Groq par défaut). */
+    public static final String AI_BASE_URL = "AI_BASE_URL";
     public static final String UPLOAD_DIR = "UPLOAD_DIR";
 
     private static final Map<String, String> DEFAUTS = Map.of(
@@ -23,7 +25,8 @@ public final class AppConfig {
             DB_USER, "assurflow",
             DB_PASSWORD, "assurflow",
             AI_API_KEY, "",
-            AI_MODEL, "",
+            AI_MODEL, "llama-3.3-70b-versatile",
+            AI_BASE_URL, "https://api.groq.com/openai/v1",
             UPLOAD_DIR, "./uploads");
 
     private AppConfig() {

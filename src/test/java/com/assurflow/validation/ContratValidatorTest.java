@@ -61,4 +61,53 @@ class ContratValidatorTest {
         Map<String, String> erreurs = valider(Set.of(), null, null);
         assertEquals(List.of("garanties", "dateDebut", "frequencePaiement"), List.copyOf(erreurs.keySet()));
     }
+
+    // --- Création par un agent (#54) ---------------------------------------------------
+
+    private Map<String, String> validerAgent(String numero, Long typeId, Set<Long> garanties,
+                                             LocalDate debut, LocalDate fin, String finSaisie,
+                                             FrequencePaiement frequence) {
+        return validator.validerAgent(numero, typeId, garanties, debut, fin, finSaisie, frequence);
+    }
+
+    @Test
+    void uneCreationAgentValideNeDonneAucuneErreur() {
+        assertTrue(validerAgent("CLI-000001", 1L, Set.of(1L), AUJOURDHUI, null, null,
+                FrequencePaiement.MENSUELLE).isEmpty());
+    }
+
+    @Test
+    void lAgentPeutSaisirUneDateDeDebutPassee() {
+        LocalDate debut = AUJOURDHUI.minusMonths(2);
+        assertTrue(validerAgent("CLI-000001", 1L, Set.of(1L), debut, debut.plusYears(1), "2027-09-12",
+                FrequencePaiement.ANNUELLE).isEmpty());
+    }
+
+    @Test
+    void lesChampsObligatoiresDeLAgent() {
+        Map<String, String> erreurs = validerAgent("  ", null, Set.of(), null, null, "", null);
+        assertEquals(List.of("numeroClient", "type", "garanties", "dateDebut", "frequencePaiement"),
+                List.copyOf(erreurs.keySet()));
+        assertEquals("Saisissez le numéro client (CLI-…).", erreurs.get("numeroClient"));
+        assertEquals("La date de début est obligatoire.", erreurs.get("dateDebut"));
+    }
+
+    @Test
+    void laDateDeFinDoitEtreApresLeDebut() {
+        assertEquals(Map.of("dateFin", "La date de fin doit être après la date de début."),
+                validerAgent("CLI-000001", 1L, Set.of(1L), AUJOURDHUI, AUJOURDHUI, "2026-11-12",
+                        FrequencePaiement.ANNUELLE));
+        assertEquals(Map.of("dateFin", "La date de fin doit être après la date de début."),
+                validerAgent("CLI-000001", 1L, Set.of(1L), AUJOURDHUI, AUJOURDHUI.minusDays(1), "2026-11-11",
+                        FrequencePaiement.ANNUELLE));
+    }
+
+    @Test
+    void uneDateDeFinIllisibleEstUneErreurMaisAbsenteEstAcceptee() {
+        assertEquals(Map.of("dateFin", "La date de fin n'est pas une date valide."),
+                validerAgent("CLI-000001", 1L, Set.of(1L), AUJOURDHUI, null, "31/02/2027",
+                        FrequencePaiement.ANNUELLE));
+        assertTrue(validerAgent("CLI-000001", 1L, Set.of(1L), AUJOURDHUI, null, "   ",
+                FrequencePaiement.ANNUELLE).isEmpty());
+    }
 }

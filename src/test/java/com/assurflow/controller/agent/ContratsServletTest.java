@@ -53,4 +53,18 @@ class ContratsServletTest {
         assertEquals(java.util.Set.of("activer", "refuser", "suspendre", "reactiver", "resilier"),
                 ContratsServlet.ACTIONS.keySet());
     }
+
+    @Test
+    void leNumeroClientEstNormalise() {
+        assertEquals("CLI-000001", ContratsServlet.normaliserNumero("  cli-000001 "));
+        assertNull(ContratsServlet.normaliserNumero("   "));
+        assertNull(ContratsServlet.normaliserNumero(null));
+    }
+
+    @Test
+    void uneFrequenceInconnueEstIgnoree() {
+        assertEquals(com.assurflow.model.FrequencePaiement.TRIMESTRIELLE, ContratsServlet.frequence("TRIMESTRIELLE"));
+        assertNull(ContratsServlet.frequence("HEBDOMADAIRE"));
+        assertNull(ContratsServlet.frequence(""));
+    }
 }

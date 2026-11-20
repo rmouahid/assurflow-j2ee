@@ -30,6 +30,7 @@ import jakarta.persistence.EntityTransaction;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
@@ -186,5 +187,22 @@ class SinistreServiceTest {
         assertEquals(StatutSinistre.DECLARE,
                 declarer(42L, demande(10L, 5L, LocalDate.of(2026, 1, 1))).getStatut());
         assertEquals(StatutSinistre.DECLARE, declarer(42L, demande(10L, 5L, AUJOURDHUI)).getStatut());
+    }
+
+    @Test
+    void seulsLesContratsActifsDuClientPermettentDeDeclarer() {
+        Contrat enAttente = new Contrat();
+        enAttente.setStatut(StatutContrat.EN_ATTENTE);
+        Contrat suspendu = new Contrat();
+        suspendu.setStatut(StatutContrat.SUSPENDU);
+        when(contratDao.findByClient(42L)).thenReturn(List.of(enAttente, contrat, suspendu));
+
+        assertEquals(List.of(contrat), service.contratsDeclarables(42L));
+    }
+
+    @Test
+    void sansClientAucunContratNEstDeclarable() {
+        assertEquals(List.of(), service.contratsDeclarables(null));
+        verify(contratDao, never()).findByClient(any());
     }
 }

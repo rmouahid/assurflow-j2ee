@@ -13,6 +13,7 @@ import com.assurflow.service.dto.SinistreDemande;
 import com.assurflow.util.Tx;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Sinistres : déclaration par le client (document de conception, 7.4). Les règles
@@ -38,6 +39,19 @@ public class SinistreService {
         this.sinistreDao = sinistreDao;
         this.contratDao = contratDao;
         this.historiqueDao = historiqueDao;
+    }
+
+    /**
+     * Contrats du client {@code clientId} sur lesquels il peut déclarer un sinistre : ses
+     * contrats {@code ACTIF}, du plus récent au plus ancien. Vide pour un {@code clientId} nul.
+     */
+    public List<Contrat> contratsDeclarables(Long clientId) {
+        if (clientId == null) {
+            return List.of();
+        }
+        return contratDao.findByClient(clientId).stream()
+                .filter(c -> c.getStatut() == StatutContrat.ACTIF)
+                .toList();
     }
 
     /**

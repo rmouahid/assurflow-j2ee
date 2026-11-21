@@ -494,4 +494,133 @@ class ContratServiceTest {
         RegleMetierException erreur = assertThrows(RegleMetierException.class, () -> service.activer(404L, 3L));
         assertEquals(ContratService.CONTRAT_INTROUVABLE, erreur.getMessage());
     }
+
+    // --- Modification (#60) -----------------------------------------------------------
+
+    /** Contrat 40 du client 5 : assurance auto, garantie vol, 350 € par an, mensuel. */
+    private Contrat contratModifiable(StatutContrat statut) {
+        Contrat c = new Contrat();
+        c.setId(40L);
+        c.setClient(client);
+        c.setStatut(statut);
+        c.setTypeAssurance(auto);
+        c.getGaranties().add(vol);
+        c.setDateDebut(DEBUT);
+        c.setDateFin(DEBUT.plusYears(1).minusDays(1));
+        c.setFrequencePaiement(FrequencePaiement.MENSUELLE);
+        c.setPrime(new BigDecimal("350.00"));
+        when(contratDao.findById(40L)).thenReturn(Optional.of(c));
+        return c;
+    }
+
+    /** Second type d'assurance (id 2), qui propose la garantie 12. */
+    private TypeAssurance habitation() {
+        TypeAssurance habitation = type(2L, "200");
+        habitation.getGarantiesDisponibles().add(garantieAutreType);
+        when(typeAssuranceDao.findAvecGaranties(2L)).thenReturn(Optional.of(habitation));
+        return habitation;
+    }
+
+    private static ContratDemande modification(Long typeId, Set<Long> garanties, LocalDate debut,
+                                               LocalDate fin, FrequencePaiement frequence) {
+        return new ContratDemande(5L, typeId, garanties, debut, fin, frequence);
+    }
+
+    @Test
+    void unContratEnAttenteEstEntierementModifiable() {
+        Contrat c = contratModifiable(StatutContrat.EN_ATTENTE);
+        TypeAssurance habitation = habitation();
+        LocalDate debut = DEBUT.plusMonths(1);
+
+        service.modifier(40L, modification(2L, Set.of(12L), debut, debut.plusMonths(6),
+                FrequencePaiement.TRIMESTRIELLE), 3L);
+
+        assertSame(habitation, c.getTypeAssurance());
+        assertEquals(Set.of(garantieAutreType), c.getGaranties());
+        assertEquals(debut, c.getDateDebut());
+        assertEquals(debut.plusMonths(6), c.getDateFin());
+        assertEquals(FrequencePaiement.TRIMESTRIELLE, c.getFrequencePaiement());
+        assertEquals(new BigDecimal("280.00"), c.getPrime());
+        assertSame(client, c.getClient());
+        verify(contratDao).save(c);
+        verifyNoInteractions(paiementService);
+    }
+
+    @Test
+    void ajouterUneGarantieSurUnContratActifRecalculeLaPrimeEtLesEcheances() {
+        Contrat c = contratModifiable(StatutContrat.ACTIF);
+
+        service.modifier(40L, modification(null, Set.of(10L, 11L), null, null, null), 3L);
+
+        assertEquals(Set.of(vol, incendie), c.getGaranties());
+        assertEquals(new BigDecimal("375.50"), c.getPrime());
+        verify(paiementService).regenererEcheances(c);
+        verify(contratDao).save(c);
+    }
+
+    @Test
+    void surUnContratActifLesValeursInchangeesEnvoyeesSontAcceptees() {
+        Contrat c = contratModifiable(StatutContrat.ACTIF);
+
+        service.modifier(40L, modification(1L, Set.of(10L, 11L), c.getDateDebut(), c.getDateFin(),
+                FrequencePaiement.MENSUELLE), 3L);
+
+        assertEquals(new BigDecimal("375.50"), c.getPrime());
+    }
+
+    /** La modification est refusée avec ce message et le contrat ne change pas. */
+    private void modificationRefusee(Contrat c, ContratDemande d, String message) {
+        BigDecimal prime = c.getPrime();
+        LocalDate debut = c.getDateDebut();
+        Set<Garantie> garanties = Set.copyOf(c.getGaranties());
+        RegleMetierException erreur = assertThrows(RegleMetierException.class, () -> service.modifier(40L, d, 3L));
+        assertEquals(message, erreur.getMessage());
+        assertEquals(prime, c.getPrime());
+        assertEquals(debut, c.getDateDebut());
+        assertEquals(garanties, Set.copyOf(c.getGaranties()));
+        verify(contratDao, never()).save(any());
+        verifyNoInteractions(paiementService);
+    }
+
+    @Test
+    void changerLesDatesDUnContratActifEstRefuseMemeSiEnvoye() {
+        Contrat c = contratModifiable(StatutContrat.ACTIF);
+        modificationRefusee(c, modification(null, Set.of(10L, 11L), DEBUT.plusDays(3), null, null),
+                ContratService.SEULES_GARANTIES);
+        modificationRefusee(c, modification(null, Set.of(10L, 11L), null, DEBUT.plusMonths(3), null),
+                ContratService.SEULES_GARANTIES);
+    }
+
+    @Test
+    void changerLeTypeOuLaFrequenceDUnContratActifEstRefuse() {
+        Contrat c = contratModifiable(StatutContrat.ACTIF);
+        habitation();
+        modificationRefusee(c, modification(2L, Set.of(12L), null, null, null), ContratService.SEULES_GARANTIES);
+        modificationRefusee(c, modification(null, Set.of(10L), null, null, FrequencePaiement.ANNUELLE),
+                ContratService.SEULES_GARANTIES);
+    }
+
+    @Test
+    void uneGarantieDUnAutreTypeEstRefuseeSurUnContratActif() {
+        Contrat c = contratModifiable(StatutContrat.ACTIF);
+        modificationRefusee(c, modification(null, Set.of(10L, 12L), null, null, null),
+                ContratService.GARANTIE_INDISPONIBLE);
+    }
+
+    @Test
+    void unContratSuspenduResilieOuExpireNePeutPlusEtreModifie() {
+        for (StatutContrat statut : new StatutContrat[] {
+                StatutContrat.SUSPENDU, StatutContrat.RESILIE, StatutContrat.EXPIRE}) {
+            Contrat c = contratModifiable(statut);
+            modificationRefusee(c, modification(1L, Set.of(10L, 11L), DEBUT, null, FrequencePaiement.MENSUELLE),
+                    "Ce contrat ne peut plus être modifié.");
+        }
+    }
+
+    @Test
+    void uneModificationEnAttenteAvecDatesIncoherentesEstRefusee() {
+        Contrat c = contratModifiable(StatutContrat.EN_ATTENTE);
+        modificationRefusee(c, modification(1L, Set.of(10L), DEBUT, DEBUT, FrequencePaiement.MENSUELLE),
+                ContratService.DATE_FIN_AVANT_DEBUT);
+    }
 }

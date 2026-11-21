@@ -2,9 +2,13 @@
     Zone « Actions » de la fiche contrat de l'agent (agent/contrat.jsp), selon ${contrat.statut}.
     N'affiche que les actions possibles pour ce statut ; le service revérifie toujours la transition.
     Les actions qui exigent un motif (refuser, suspendre, résilier) ouvrent un petit formulaire.
-    Les tâches suivantes y ajoutent leurs boutons (modifier, renouveler…).
+    « Modifier » mène au formulaire de modification (EN_ATTENTE : tout ; ACTIF : les garanties).
 --%>
 <c:set var="actionUrl" value="${ctx}/agent/contrats/${contrat.id}"/>
+<c:if test="${contrat.statut == 'EN_ATTENTE' or contrat.statut == 'ACTIF'}">
+    <a class="btn btn-outline-primary w-100 mb-2" href="${actionUrl}/modifier">
+        ${contrat.statut == 'ACTIF' ? 'Modifier les garanties' : 'Modifier le contrat'}</a>
+</c:if>
 <c:choose>
     <c:when test="${contrat.statut == 'EN_ATTENTE'}">
         <form method="post" action="${actionUrl}/activer" class="mb-2">

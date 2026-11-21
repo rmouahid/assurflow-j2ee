@@ -110,4 +110,11 @@ class ContratValidatorTest {
         assertTrue(validerAgent("CLI-000001", 1L, Set.of(1L), AUJOURDHUI, null, "   ",
                 FrequencePaiement.ANNUELLE).isEmpty());
     }
+
+    @Test
+    void laModificationDUnContratActifExigeAuMoinsUneGarantie() {
+        assertTrue(validator.validerGaranties(Set.of(1L)).isEmpty());
+        assertEquals(Map.of("garanties", "Choisissez au moins une garantie."), validator.validerGaranties(Set.of()));
+        assertEquals(Map.of("garanties", "Choisissez au moins une garantie."), validator.validerGaranties(null));
+    }
 }

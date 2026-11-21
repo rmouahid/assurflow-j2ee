@@ -46,6 +46,8 @@ public class ContratService {
     public static final int DELAI_RENOUVELLEMENT_JOURS = 60;
 
     static final String CONTRAT_INTROUVABLE = "Contrat introuvable.";
+    static final String NON_MODIFIABLE = "Ce contrat ne peut plus être modifié.";
+    static final String SEULES_GARANTIES = "Sur un contrat actif, seules les garanties peuvent être modifiées.";
     static final String MOTIF_OBLIGATOIRE = "Le motif est obligatoire (5 caractères minimum).";
     static final String MOTIF_TROP_LONG = "Le motif ne doit pas dépasser 500 caractères.";
     static final int MOTIF_MIN = 5;
@@ -170,6 +172,74 @@ public class ContratService {
     public boolean estRenouvelable(Contrat contrat, LocalDate aujourdhui) {
         return contrat.getStatut() == StatutContrat.ACTIF
                 && !contrat.getDateFin().isAfter(aujourdhui.plusDays(DELAI_RENOUVELLEMENT_JOURS));
+    }
+
+    /**
+     * Modifie un contrat (conception 7.2) :
+     * <ul>
+     *     <li>{@code EN_ATTENTE} : type, garanties, dates et fréquence sont modifiables ;
+     *         la prime est recalculée ;</li>
+     *     <li>{@code ACTIF} : seules les garanties changent (le type, les dates et la
+     *         fréquence envoyés doivent être ceux du contrat, ou absents) ; la prime est
+     *         recalculée et les échéances en attente régénérées, les échéances payées ne
+     *         sont jamais modifiées ;</li>
+     *     <li>autre statut : refusé.</li>
+     * </ul>
+     * Le client du contrat ne change jamais ({@code d.clientId()} est ignoré).
+     *
+     * @param agentId agent qui modifie (non utilisé pour l'instant : pas d'historique des versions)
+     * @throws RegleMetierException si une règle n'est pas respectée ; rien n'est alors modifié
+     */
+    public Contrat modifier(Long id, ContratDemande d, Long agentId) {
+        return Tx.call(em -> {
+            Contrat c = contratDao.findById(id)
+                    .orElseThrow(() -> new RegleMetierException(CONTRAT_INTROUVABLE));
+            if (c.getStatut() == StatutContrat.EN_ATTENTE) {
+                modifierEnAttente(c, d);
+            } else if (c.getStatut() == StatutContrat.ACTIF) {
+                modifierGarantiesActif(c, d);
+            } else {
+                throw new RegleMetierException(NON_MODIFIABLE);
+            }
+            return contratDao.save(c);
+        });
+    }
+
+    /** Contrat en attente : tout est vérifié avant la moindre modification. */
+    private void modifierEnAttente(Contrat c, ContratDemande d) {
+        TypeAssurance type = typeDisponible(d.typeAssuranceId());
+        Set<Garantie> garanties = garantiesChoisies(d.garantieIds(), type);
+        if (d.frequencePaiement() == null) {
+            throw new RegleMetierException(FREQUENCE_OBLIGATOIRE);
+        }
+        LocalDate dateFin = verifierDates(d.dateDebut(), d.dateFin(), false);
+        c.setTypeAssurance(type);
+        c.setGaranties(garanties);
+        c.setDateDebut(d.dateDebut());
+        c.setDateFin(dateFin);
+        c.setFrequencePaiement(d.frequencePaiement());
+        c.setPrime(calculerPrime(type, garanties));
+    }
+
+    /**
+     * Contrat actif : refuse tout changement autre que les garanties, même envoyé par un
+     * POST forgé, puis recalcule la prime et régénère les échéances en attente.
+     */
+    private void modifierGarantiesActif(Contrat c, ContratDemande d) {
+        boolean autreChangement =
+                (d.typeAssuranceId() != null && !d.typeAssuranceId().equals(c.getTypeAssurance().getId()))
+                        || (d.dateDebut() != null && !d.dateDebut().equals(c.getDateDebut()))
+                        || (d.dateFin() != null && !d.dateFin().equals(c.getDateFin()))
+                        || (d.frequencePaiement() != null && d.frequencePaiement() != c.getFrequencePaiement());
+        if (autreChangement) {
+            throw new RegleMetierException(SEULES_GARANTIES);
+        }
+        TypeAssurance type = typeAssuranceDao.findAvecGaranties(c.getTypeAssurance().getId())
+                .orElseThrow(() -> new RegleMetierException(TYPE_INDISPONIBLE));
+        Set<Garantie> garanties = garantiesChoisies(d.garantieIds(), type);
+        c.setGaranties(garanties);
+        c.setPrime(calculerPrime(type, garanties));
+        paiementService.regenererEcheances(c);
     }
 
     /**

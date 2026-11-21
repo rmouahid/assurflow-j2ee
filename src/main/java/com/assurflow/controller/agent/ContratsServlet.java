@@ -42,7 +42,8 @@ import java.util.StringJoiner;
  * Contrats côté agent (et admin, qui a accès à {@code /agent/*}) :
  * {@code /agent/contrats}, la recherche paginée, {@code /agent/contrats/{id}}, la fiche
  * d'un contrat, {@code POST /agent/contrats/{id}/{action}}, ses changements de statut, et
- * {@code /agent/contrats/nouveau}, la création d'un contrat pour un client.
+ * {@code /agent/contrats/nouveau}, la création d'un contrat pour un client, et
+ * {@code /agent/contrats/{id}/modifier}, sa modification.
  *
  * <p>Paramètres de la liste, tous facultatifs et conservés dans l'URL :
  * {@code q} (numéro de contrat, numéro client, nom ou prénom), {@code type}
@@ -56,8 +57,10 @@ public class ContratsServlet extends BaseServlet {
     private static final String VUE_FICHE = "agent/contrat";
     private static final String VUE_FORMULAIRE = "agent/contrat-form";
     private static final String NOUVEAU = "nouveau";
+    private static final String MODIFIER = "modifier";
 
     static final String CLIENT_INTROUVABLE = "Client introuvable.";
+    static final String NON_MODIFIABLE = "Ce contrat ne peut plus être modifié.";
 
     /** Format des dates affichées ; les JSP l'utilisent par {@code ${date.format(formatDate)}}. */
     static final DateTimeFormatter FORMAT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -86,6 +89,8 @@ public class ContratsServlet extends BaseServlet {
             afficherListe(req, resp);
         } else if (segments.equals(List.of(NOUVEAU))) {
             afficherNouveau(req, resp);
+        } else if (segments.size() == 2 && segments.get(1).equals(MODIFIER)) {
+            afficherModification(req, resp, Params.entier(segments.get(0)));
         } else if (segments.size() == 1) {
             afficherFiche(req, resp, Params.entier(segments.get(0)));
         } else {
@@ -110,6 +115,10 @@ public class ContratsServlet extends BaseServlet {
         }
         Long id = segments.size() == 2 ? Params.entier(segments.get(0)) : null;
         String action = segments.size() == 2 ? segments.get(1) : "";
+        if (id != null && action.equals(MODIFIER)) {
+            modifierContrat(req, resp, id);
+            return;
+        }
         if (id == null || !ACTIONS.containsKey(action)) {
             notFound(resp);
             return;
@@ -207,6 +216,22 @@ public class ContratsServlet extends BaseServlet {
     private void afficherFormulaire(HttpServletRequest req, HttpServletResponse resp, TypeAssurance type,
                                     Set<Long> selection, Map<String, String> valeurs,
                                     Map<String, String> erreurs) throws ServletException, IOException {
+        req.setAttribute("titreFormulaire", "Nouveau contrat");
+        req.setAttribute("actionFormulaire", "/agent/contrats/nouveau");
+        req.setAttribute("boutonFormulaire", "Créer le contrat");
+        req.setAttribute("modification", false);
+        req.setAttribute("garantiesSeules", false);
+        rendreFormulaire(req, resp, type, selection, valeurs, erreurs);
+    }
+
+    /**
+     * Rend {@code agent/contrat-form.jsp} ; les attributs de mode ({@code titreFormulaire},
+     * {@code actionFormulaire}, {@code boutonFormulaire}, {@code modification},
+     * {@code garantiesSeules}) sont posés par l'appelant.
+     */
+    private void rendreFormulaire(HttpServletRequest req, HttpServletResponse resp, TypeAssurance type,
+                                  Set<Long> selection, Map<String, String> valeurs,
+                                  Map<String, String> erreurs) throws ServletException, IOException {
         List<Garantie> garanties = type == null ? List.of() : type.getGarantiesDisponibles().stream()
                 .filter(Garantie::isActif)
                 .sorted(Comparator.comparing(Garantie::getNom))
@@ -217,9 +242,125 @@ public class ContratsServlet extends BaseServlet {
         req.setAttribute("selection", selection);
         req.setAttribute("valeurs", valeurs);
         req.setAttribute("erreurs", erreurs);
-        req.setAttribute("titreFormulaire", "Nouveau contrat");
-        req.setAttribute("actionFormulaire", "/agent/contrats/nouveau");
         render(req, resp, VUE_FORMULAIRE);
+    }
+
+    /**
+     * {@code GET /agent/contrats/{id}/modifier} : formulaire prérempli avec le contrat.
+     * {@code EN_ATTENTE} : tout est modifiable ({@code ?type=} change de type) ;
+     * {@code ACTIF} : seules les garanties, les autres champs sont désactivés ;
+     * autre statut : retour sur la fiche avec un message.
+     */
+    private void afficherModification(HttpServletRequest req, HttpServletResponse resp, Long id)
+            throws ServletException, IOException {
+        Optional<Contrat> trouve = contratDao.findFiche(id);
+        if (trouve.isEmpty()) {
+            notFound(resp);
+            return;
+        }
+        Contrat contrat = trouve.get();
+        if (!estModifiable(contrat)) {
+            flash(req, "danger", NON_MODIFIABLE);
+            redirect(req, resp, "/agent/contrats/" + id);
+            return;
+        }
+        boolean enAttente = contrat.getStatut() == StatutContrat.EN_ATTENTE;
+        Long typeDemande = enAttente ? Params.entier(req.getParameter("type")) : null;
+        boolean changementDeType = typeDemande != null && !typeDemande.equals(contrat.getTypeAssurance().getId());
+        TypeAssurance type = changementDeType ? typeActif(typeDemande) : typeDuContrat(contrat);
+
+        Set<Long> selection = new LinkedHashSet<>();
+        if (!changementDeType) {
+            contrat.getGaranties().forEach(g -> selection.add(g.getId()));
+        }
+        Map<String, String> valeurs = new LinkedHashMap<>();
+        valeurs.put("numeroClient", contrat.getClient().getNumeroClient());
+        valeurs.put("dateDebut", contrat.getDateDebut().toString());
+        valeurs.put("dateFin", contrat.getDateFin().toString());
+        valeurs.put("frequencePaiement", contrat.getFrequencePaiement().name());
+        poserModeModification(req, contrat);
+        rendreFormulaire(req, resp, type, selection, valeurs, new LinkedHashMap<>());
+    }
+
+    /**
+     * {@code POST /agent/contrats/{id}/modifier} : vérification des champs, puis
+     * {@code ContratService.modifier}, qui applique les règles selon le statut (même pour
+     * un POST forgé qui enverrait des dates sur un contrat actif).
+     */
+    private void modifierContrat(HttpServletRequest req, HttpServletResponse resp, Long id)
+            throws ServletException, IOException {
+        Optional<Contrat> trouve = contratDao.findFiche(id);
+        if (trouve.isEmpty()) {
+            notFound(resp);
+            return;
+        }
+        Contrat contrat = trouve.get();
+        if (!estModifiable(contrat)) {
+            flash(req, "danger", NON_MODIFIABLE);
+            redirect(req, resp, "/agent/contrats/" + id);
+            return;
+        }
+        Long typeId = Params.entier(req.getParameter("type"));
+        Set<Long> garantieIds = garantiesCochees(req);
+        String dateFinSaisie = Params.texte(req.getParameter("dateFin"));
+        LocalDate dateDebut = Params.date(req.getParameter("dateDebut"));
+        LocalDate dateFin = Params.date(dateFinSaisie);
+        FrequencePaiement frequence = frequence(req.getParameter("frequencePaiement"));
+        boolean actif = contrat.getStatut() == StatutContrat.ACTIF;
+
+        Map<String, String> erreurs = actif
+                ? validator.validerGaranties(garantieIds)
+                : validator.validerAgent(contrat.getClient().getNumeroClient(), typeId, garantieIds,
+                        dateDebut, dateFin, dateFinSaisie, frequence);
+        if (erreurs.isEmpty()) {
+            try {
+                contratService.modifier(id, new ContratDemande(contrat.getClient().getId(), typeId,
+                        garantieIds, dateDebut, dateFin, frequence), utilisateurCourant(req).id());
+                flash(req, "success", actif
+                        ? "Les garanties ont été modifiées ; la prime et les échéances en attente ont été recalculées."
+                        : "Le contrat a été modifié.");
+                redirect(req, resp, "/agent/contrats/" + id);
+                return;
+            } catch (RegleMetierException e) {
+                erreurs.put("formulaire", e.getMessage());
+            }
+        }
+
+        Map<String, String> valeurs = new LinkedHashMap<>();
+        valeurs.put("numeroClient", contrat.getClient().getNumeroClient());
+        if (actif) {
+            valeurs.put("dateDebut", contrat.getDateDebut().toString());
+            valeurs.put("dateFin", contrat.getDateFin().toString());
+            valeurs.put("frequencePaiement", contrat.getFrequencePaiement().name());
+        } else {
+            for (String champ : List.of("dateDebut", "dateFin", "frequencePaiement")) {
+                String texte = Params.texte(req.getParameter(champ));
+                valeurs.put(champ, texte == null ? "" : texte);
+            }
+        }
+        TypeAssurance type = actif || typeId == null || typeId.equals(contrat.getTypeAssurance().getId())
+                ? typeDuContrat(contrat) : typeActif(typeId);
+        poserModeModification(req, contrat);
+        rendreFormulaire(req, resp, type, garantieIds, valeurs, erreurs);
+    }
+
+    /** Seuls les contrats {@code EN_ATTENTE} et {@code ACTIF} se modifient (le service le revérifie). */
+    private static boolean estModifiable(Contrat contrat) {
+        return contrat.getStatut() == StatutContrat.EN_ATTENTE || contrat.getStatut() == StatutContrat.ACTIF;
+    }
+
+    private void poserModeModification(HttpServletRequest req, Contrat contrat) {
+        req.setAttribute("titreFormulaire", "Modifier le contrat " + contrat.getNumero());
+        req.setAttribute("actionFormulaire", "/agent/contrats/" + contrat.getId() + "/modifier");
+        req.setAttribute("boutonFormulaire", "Enregistrer les modifications");
+        req.setAttribute("modification", true);
+        req.setAttribute("garantiesSeules", contrat.getStatut() == StatutContrat.ACTIF);
+        req.setAttribute("contrat", contrat);
+    }
+
+    /** Type du contrat avec ses garanties disponibles, même s'il a été désactivé depuis. */
+    private TypeAssurance typeDuContrat(Contrat contrat) {
+        return typeAssuranceDao.findAvecGaranties(contrat.getTypeAssurance().getId()).orElse(null);
     }
 
     /** Type actif avec ses garanties, ou {@code null} si absent, inconnu ou inactif. */

@@ -5,8 +5,11 @@
 <c:set var="titre" value="${titreFormulaire}"/>
 <%@ include file="/WEB-INF/views/common/_entete.jsp" %>
 <%--
-    Formulaire de contrat de l'agent (ContratsServlet), réutilisable pour la modification.
-    ${titreFormulaire} : titre ; ${actionFormulaire} : adresse du POST (sans le contexte) ;
+    Formulaire de contrat de l'agent (ContratsServlet) : création et modification.
+    ${titreFormulaire} : titre ; ${actionFormulaire} : adresse du GET et du POST (sans le contexte) ;
+    ${boutonFormulaire} : libellé du bouton ; ${modification} : vrai pour modifier ${contrat}
+    (le client ne change pas) ; ${garantiesSeules} : vrai pour un contrat ACTIF, où seules
+    les garanties sont modifiables (les autres champs sont désactivés, donc non envoyés) ;
     ${types} : types actifs ; ${type} : type choisi (vide tant qu'aucun n'est choisi) ;
     ${garanties} : garanties actives du type ; ${selection} : identifiants cochés ;
     ${valeurs.<champ>} et ${erreurs.<champ>} : saisie et erreurs (numeroClient, type, garanties,
@@ -16,14 +19,29 @@
 <fmt:setLocale value="fr_FR"/>
 <div class="row justify-content-center">
     <div class="col-lg-8">
-        <p class="mb-3"><a href="${ctx}/agent/contrats">← Contrats</a></p>
+        <c:choose>
+            <c:when test="${modification}">
+                <p class="mb-3"><a href="${ctx}/agent/contrats/${contrat.id}">← Retour à la fiche</a></p>
+            </c:when>
+            <c:otherwise>
+                <p class="mb-3"><a href="${ctx}/agent/contrats">← Contrats</a></p>
+            </c:otherwise>
+        </c:choose>
         <h1 class="h3 mb-4"><c:out value="${titreFormulaire}"/></h1>
 
         <c:if test="${not empty erreurs.formulaire}">
             <div class="alert alert-danger" role="alert"><c:out value="${erreurs.formulaire}"/></div>
         </c:if>
 
+        <c:if test="${garantiesSeules}">
+            <div class="alert alert-info" role="status">
+                Contrat actif : seules les garanties peuvent être modifiées. La prime sera recalculée et
+                les échéances en attente régénérées ; les échéances déjà payées ne changent pas.
+            </div>
+        </c:if>
+
         <%-- 1. Type d'assurance : un GET recharge la page avec les garanties du type. --%>
+        <c:if test="${not garantiesSeules}">
         <form method="get" action="${ctx}${actionFormulaire}" class="card card-body mb-4">
             <input type="hidden" name="numeroClient" value="${fn:escapeXml(valeurs.numeroClient)}">
             <label for="type" class="form-label">Type d'assurance</label>
@@ -42,6 +60,7 @@
                 <div class="text-danger small mt-1"><c:out value="${erreurs.type}"/></div>
             </c:if>
         </form>
+        </c:if>
 
         <c:choose>
             <c:when test="${empty type}">
@@ -57,7 +76,7 @@
                         <label for="numeroClient" class="form-label">Numéro client</label>
                         <input type="text" id="numeroClient" name="numeroClient" required placeholder="CLI-000001"
                                class="form-control ${not empty erreurs.numeroClient ? 'is-invalid' : ''}"
-                               value="${fn:escapeXml(valeurs.numeroClient)}">
+                               value="${fn:escapeXml(valeurs.numeroClient)}" ${modification ? 'disabled' : ''}>
                         <c:if test="${not empty erreurs.numeroClient}">
                             <div class="invalid-feedback"><c:out value="${erreurs.numeroClient}"/></div>
                         </c:if>
@@ -95,7 +114,7 @@
                             <label for="dateDebut" class="form-label">Date de début</label>
                             <input type="date" id="dateDebut" name="dateDebut" required
                                    class="form-control ${not empty erreurs.dateDebut ? 'is-invalid' : ''}"
-                                   value="${fn:escapeXml(valeurs.dateDebut)}">
+                                   value="${fn:escapeXml(valeurs.dateDebut)}" ${garantiesSeules ? 'disabled' : ''}>
                             <c:if test="${not empty erreurs.dateDebut}">
                                 <div class="invalid-feedback"><c:out value="${erreurs.dateDebut}"/></div>
                             </c:if>
@@ -104,7 +123,7 @@
                             <label for="dateFin" class="form-label">Date de fin (facultative)</label>
                             <input type="date" id="dateFin" name="dateFin"
                                    class="form-control ${not empty erreurs.dateFin ? 'is-invalid' : ''}"
-                                   value="${fn:escapeXml(valeurs.dateFin)}">
+                                   value="${fn:escapeXml(valeurs.dateFin)}" ${garantiesSeules ? 'disabled' : ''}>
                             <c:if test="${not empty erreurs.dateFin}">
                                 <div class="invalid-feedback"><c:out value="${erreurs.dateFin}"/></div>
                             </c:if>
@@ -113,7 +132,8 @@
                         <div class="col-md-4 mb-3">
                             <label for="frequencePaiement" class="form-label">Fréquence de paiement</label>
                             <select id="frequencePaiement" name="frequencePaiement" required
-                                    class="form-select ${not empty erreurs.frequencePaiement ? 'is-invalid' : ''}">
+                                    class="form-select ${not empty erreurs.frequencePaiement ? 'is-invalid' : ''}"
+                                ${garantiesSeules ? 'disabled' : ''}>
                                 <option value="">Choisir…</option>
                                 <option value="MENSUELLE" ${valeurs.frequencePaiement == 'MENSUELLE' ? 'selected' : ''}>
                                     Mensuelle</option>
@@ -128,7 +148,7 @@
                         </div>
                     </div>
 
-                    <button type="submit" class="btn btn-primary">Créer le contrat</button>
+                    <button type="submit" class="btn btn-primary"><c:out value="${boutonFormulaire}"/></button>
                 </form>
             </c:otherwise>
         </c:choose>

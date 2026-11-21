@@ -86,4 +86,16 @@ public class ContratValidator {
         }
         return erreurs;
     }
+
+    /**
+     * Valide la modification d'un contrat actif, où seules les garanties changent :
+     * au moins une garantie cochée. Vide si tout est valide.
+     */
+    public Map<String, String> validerGaranties(Set<Long> garantieIds) {
+        Map<String, String> erreurs = new LinkedHashMap<>();
+        if (garantieIds == null || garantieIds.isEmpty()) {
+            erreurs.put("garanties", GARANTIES);
+        }
+        return erreurs;
+    }
 }

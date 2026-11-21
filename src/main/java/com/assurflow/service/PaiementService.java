@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -31,6 +32,61 @@ public class PaiementService {
 
     PaiementService(PaiementDao paiementDao) {
         this.paiementDao = paiementDao;
+    }
+
+    /** Indicateurs et listes de la page des paiements, pour le même périmètre de contrats. */
+    public record ResumeClient(BigDecimal totalPayeAnnee, BigDecimal montantEnAttente,
+                               LocalDate prochaineEcheance, int nombreEnRetard,
+                               List<Paiement> prochainesEcheances, List<Paiement> enRetard,
+                               List<Paiement> payes, List<Paiement> historique) {
+    }
+
+    public ResumeClient resumeClient(Long clientId) {
+        return resumeClient(clientId, null);
+    }
+
+    /** Limite le résumé aux échéances du contrat demandé, parmi les contrats du client. */
+    public ResumeClient resumeClient(Long clientId, Long contratId) {
+        return resumeClient(clientId, contratId, LocalDate.now());
+    }
+
+    ResumeClient resumeClient(Long clientId, Long contratId, LocalDate aujourdhui) {
+        List<Paiement> paiements = paiementDao.findByClient(clientId);
+        if (contratId != null) {
+            paiements = paiements.stream()
+                    .filter(p -> contratId.equals(p.getContrat().getId()))
+                    .toList();
+        }
+
+        BigDecimal totalPayeAnnee = BigDecimal.ZERO;
+        BigDecimal montantEnAttente = BigDecimal.ZERO;
+        List<Paiement> prochainesEcheances = new ArrayList<>();
+        List<Paiement> enRetard = new ArrayList<>();
+        List<Paiement> payes = new ArrayList<>();
+        for (Paiement paiement : paiements) {
+            if (paiement.getStatut() == StatutPaiement.PAYE) {
+                payes.add(paiement);
+                LocalDate datePaiement = paiement.getDatePaiement();
+                if (datePaiement != null && datePaiement.getYear() == aujourdhui.getYear()) {
+                    totalPayeAnnee = totalPayeAnnee.add(paiement.getMontant());
+                }
+            } else if (paiement.getStatut() == StatutPaiement.EN_ATTENTE) {
+                montantEnAttente = montantEnAttente.add(paiement.getMontant());
+                if (paiement.estEnRetardLe(aujourdhui)) {
+                    enRetard.add(paiement);
+                } else {
+                    prochainesEcheances.add(paiement);
+                }
+            }
+        }
+
+        payes.sort(Comparator.comparing(Paiement::getDatePaiement,
+                Comparator.nullsLast(Comparator.reverseOrder())));
+        // Le DAO fournit les paiements par date d'échéance croissante.
+        LocalDate prochaine = prochainesEcheances.isEmpty() ? null : prochainesEcheances.getFirst().getDateEcheance();
+        return new ResumeClient(totalPayeAnnee, montantEnAttente, prochaine, enRetard.size(),
+                List.copyOf(prochainesEcheances), List.copyOf(enRetard), List.copyOf(payes),
+                List.copyOf(paiements.reversed()));
     }
 
     /**

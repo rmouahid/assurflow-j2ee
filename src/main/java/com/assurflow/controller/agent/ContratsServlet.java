@@ -10,6 +10,7 @@ import com.assurflow.model.Client;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.FrequencePaiement;
 import com.assurflow.model.Garantie;
+import com.assurflow.model.ModePaiement;
 import com.assurflow.model.StatutContrat;
 import com.assurflow.model.TypeAssurance;
 import com.assurflow.service.ContratService;
@@ -422,6 +423,8 @@ public class ContratsServlet extends BaseServlet {
         req.setAttribute("echeances", paiementDao.findByContrat(id));
         req.setAttribute("sinistres", sinistreDao.findByContrat(id));
         req.setAttribute("renouvellement", contratDao.findRenouvellement(id).orElse(null));
+        req.setAttribute("modesPaiement", ModePaiement.values());
+        req.setAttribute("aujourdhui", LocalDate.now());
         req.setAttribute("formatDate", FORMAT_DATE);
         render(req, resp, VUE_FICHE);
     }

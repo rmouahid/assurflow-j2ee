@@ -131,6 +131,7 @@
                     <th scope="col">Échéance</th>
                     <th scope="col" class="text-end">Montant</th>
                     <th scope="col">Statut</th>
+                    <th scope="col">Enregistrement</th>
                 </tr>
                 </thead>
                 <tbody>
@@ -140,23 +141,8 @@
                         <td class="text-nowrap">${p.dateEcheance.format(formatDate)}</td>
                         <td class="text-end text-nowrap"><fmt:formatNumber value="${p.montant}" minFractionDigits="2"
                                                                            maxFractionDigits="2"/> €</td>
-                        <td>
-                            <c:choose>
-                                <c:when test="${p.statut == 'PAYE'}">
-                                    <span class="badge text-bg-success">Payé</span>
-                                    <span class="text-body-secondary small">le ${p.datePaiement.format(formatDate)}</span>
-                                </c:when>
-                                <c:when test="${p.statut == 'ANNULE'}">
-                                    <span class="badge text-bg-light border">Annulé</span>
-                                </c:when>
-                                <c:when test="${p.enRetard}">
-                                    <span class="badge text-bg-danger">En retard</span>
-                                </c:when>
-                                <c:otherwise>
-                                    <span class="badge text-bg-warning">En attente</span>
-                                </c:otherwise>
-                            </c:choose>
-                        </td>
+                        <td><%@ include file="/WEB-INF/views/agent/_paiement-statut.jsp" %></td>
+                        <td><%@ include file="/WEB-INF/views/agent/_paiement-form.jsp" %></td>
                     </tr>
                 </c:forEach>
                 </tbody>

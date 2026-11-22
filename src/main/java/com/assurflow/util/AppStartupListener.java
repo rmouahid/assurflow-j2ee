@@ -3,6 +3,9 @@ package com.assurflow.util;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
 import jakarta.servlet.annotation.WebListener;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Driver;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -33,10 +36,25 @@ public class AppStartupListener implements ServletContextListener {
                     .migrate();
             LOG.info("Migrations appliquées : {}", resultat.migrationsExecuted);
             JpaUtil.init();
+            creerDossierDepot();
         } catch (RuntimeException e) {
             LOG.error("Démarrage impossible : base de données {} injoignable ou schéma invalide ({})",
                     url, e.getMessage());
             throw new IllegalStateException("Démarrage d'AssurFlow impossible, voir les logs", e);
+        }
+    }
+
+    /**
+     * Crée {@code UPLOAD_DIR} s'il n'existe pas. Un échec est signalé dans les logs sans arrêter
+     * l'application : seul le dépôt de pièces en souffrirait.
+     */
+    static void creerDossierDepot() {
+        Path dossier = Path.of(AppConfig.get(AppConfig.UPLOAD_DIR)).toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(dossier);
+            LOG.info("Dossier des pièces justificatives : {}", dossier);
+        } catch (IOException | RuntimeException e) {
+            LOG.error("Dossier des pièces justificatives {} impossible à créer ({})", dossier, e.getMessage());
         }
     }
 

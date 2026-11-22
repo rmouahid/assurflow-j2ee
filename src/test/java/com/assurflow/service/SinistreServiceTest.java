@@ -1,9 +1,11 @@
 package com.assurflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -13,11 +15,14 @@ import static org.mockito.Mockito.when;
 
 import com.assurflow.dao.ContratDao;
 import com.assurflow.dao.HistoriqueStatutSinistreDao;
+import com.assurflow.dao.PieceJustificativeDao;
 import com.assurflow.dao.SinistreDao;
 import com.assurflow.model.Client;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.Garantie;
 import com.assurflow.model.HistoriqueStatutSinistre;
+import com.assurflow.model.PieceJustificative;
+import com.assurflow.model.Role;
 import com.assurflow.model.Sinistre;
 import com.assurflow.model.StatutContrat;
 import com.assurflow.model.StatutSinistre;
@@ -27,7 +32,11 @@ import com.assurflow.service.dto.SinistreDemande;
 import com.assurflow.util.JpaUtil;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
@@ -36,6 +45,7 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -50,10 +60,14 @@ class SinistreServiceTest {
     private final ContratDao contratDao = mock(ContratDao.class);
     private final HistoriqueStatutSinistreDao historiqueDao = mock(HistoriqueStatutSinistreDao.class);
     private final EntityTransaction tx = mock(EntityTransaction.class);
-    private final SinistreService service = new SinistreService(sinistreDao, contratDao, historiqueDao);
+    private final PieceJustificativeDao pieceDao = mock(PieceJustificativeDao.class);
+    @TempDir
+    Path depot;
+    private SinistreService service;
 
     private Utilisateur utilisateurClient;
     private Contrat contrat;
+    private Sinistre sinistre;
 
     /** Contrat 10 du client 42, actif sur 2026, avec la garantie 5. */
     @BeforeEach
@@ -79,6 +93,13 @@ class SinistreServiceTest {
         contrat.setDateFin(LocalDate.of(2026, 12, 31));
         contrat.setGaranties(new HashSet<>(Set.of(garantie)));
         when(contratDao.findDetail(10L)).thenReturn(Optional.of(contrat));
+
+        service = new SinistreService(sinistreDao, contratDao, historiqueDao, pieceDao, depot);
+        sinistre = new Sinistre();
+        sinistre.setId(7L);
+        sinistre.setContrat(contrat);
+        sinistre.setStatut(StatutSinistre.DECLARE);
+        when(sinistreDao.findDetail(7L)).thenReturn(Optional.of(sinistre));
     }
 
     @AfterEach
@@ -204,5 +225,166 @@ class SinistreServiceTest {
     void sansClientAucunContratNEstDeclarable() {
         assertEquals(List.of(), service.contratsDeclarables(null));
         verify(contratDao, never()).findByClient(any());
+    }
+
+    // --- pièces justificatives ---
+
+    private static final byte[] PDF = {'%', 'P', 'D', 'F', '-', '1', '.', '7', 10};
+    private static final byte[] JPG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16};
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+
+    private PieceJustificative deposer(Long clientId, String nom, byte[] octets) {
+        return service.ajouterPiece(clientId, 7L, nom, "application/octet-stream", octets.length,
+                new ByteArrayInputStream(octets));
+    }
+
+    private void verifierRienDeDepose() throws IOException {
+        verify(pieceDao, never()).save(any());
+        try (var fichiers = Files.walk(depot)) {
+            assertEquals(0, fichiers.filter(Files::isRegularFile).count());
+        }
+    }
+
+    private static RegleMetierException refus(org.junit.jupiter.api.function.Executable e) {
+        return assertThrows(RegleMetierException.class, e);
+    }
+
+    @Test
+    void unPdfEstStockeSousUnNomGenere() throws IOException {
+        PieceJustificative piece = deposer(42L, "constat.PDF", PDF);
+
+        assertEquals("constat.PDF", piece.getNomOriginal());
+        assertEquals("application/pdf", piece.getTypeMime());
+        assertEquals(PDF.length, piece.getTaille());
+        assertSame(sinistre, piece.getSinistre());
+        assertTrue(piece.getCheminStockage().matches("7/[0-9a-f-]{36}\\.pdf"));
+        assertEquals(List.of(PDF.length), List.of(Files.readAllBytes(service.fichierDe(piece)).length));
+        verify(pieceDao).save(piece);
+    }
+
+    @Test
+    void unJpgEtUnPngSontAcceptes() {
+        assertEquals("image/jpeg", deposer(42L, "photo.jpeg", JPG).getTypeMime());
+        assertEquals("image/png", deposer(42L, "photo.png", PNG).getTypeMime());
+    }
+
+    @Test
+    void unExecutableRenommeEnPdfEstRefuse() throws IOException {
+        byte[] exe = {'M', 'Z', (byte) 0x90, 0, 3, 0, 0, 0};
+
+        assertEquals("Seuls les fichiers PDF, JPG et PNG sont acceptés.",
+                refus(() -> deposer(42L, "virus.pdf", exe)).getMessage());
+        verifierRienDeDepose();
+    }
+
+    @Test
+    void uneExtensionRefuseeOuQuiNeCorrespondPasAuContenuEstRefusee() throws IOException {
+        refus(() -> deposer(42L, "constat.exe", PDF));
+        refus(() -> deposer(42L, "constat", PDF));
+        refus(() -> deposer(42L, "photo.png", PDF));
+        verifierRienDeDepose();
+    }
+
+    @Test
+    void unFichierVideEstRefuse() throws IOException {
+        assertEquals("Le fichier est vide.", refus(() -> deposer(42L, "vide.pdf", new byte[0])).getMessage());
+        verifierRienDeDepose();
+    }
+
+    @Test
+    void unFichierTropGrosAnnonceEstRefuse() throws IOException {
+        RegleMetierException erreur = refus(() -> service.ajouterPiece(42L, 7L, "gros.pdf", "application/pdf",
+                5L * 1024 * 1024 + 1, new ByteArrayInputStream(PDF)));
+
+        assertEquals("Chaque fichier doit faire 5 Mo au maximum.", erreur.getMessage());
+        verifierRienDeDepose();
+    }
+
+    @Test
+    void unFichierPlusGrosQueSaTailleAnnonceeEstRefuseEtEfface() throws IOException {
+        byte[] gros = new byte[5 * 1024 * 1024 + 1];
+        System.arraycopy(PDF, 0, gros, 0, PDF.length);
+
+        refus(() -> service.ajouterPiece(42L, 7L, "gros.pdf", "application/pdf", 10, new ByteArrayInputStream(gros)));
+        verifierRienDeDepose();
+    }
+
+    @Test
+    void laSixiemePieceEstRefusee() throws IOException {
+        for (int i = 0; i < 5; i++) {
+            deposer(42L, "p" + i + ".pdf", PDF);
+        }
+
+        assertEquals("Un sinistre accepte 5 pièces justificatives au maximum.",
+                refus(() -> deposer(42L, "p5.pdf", PDF)).getMessage());
+        try (var fichiers = Files.walk(depot)) {
+            assertEquals(5, fichiers.filter(Files::isRegularFile).count());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StatutSinistre.class, names = {"ACCEPTE", "REFUSE", "INDEMNISE"})
+    void lesStatutsFinauxRefusentLesPieces(StatutSinistre statut) throws IOException {
+        sinistre.setStatut(statut);
+
+        refus(() -> deposer(42L, "constat.pdf", PDF));
+        verifierRienDeDepose();
+    }
+
+    @Test
+    void unSinistreEnAnalyseAccepteLesPieces() {
+        sinistre.setStatut(StatutSinistre.EN_ANALYSE);
+
+        assertNotNull(deposer(42L, "constat.pdf", PDF));
+    }
+
+    @Test
+    void leSinistreDUnAutreClientEstRefuseCommeSIlNExistaitPas() throws IOException {
+        RegleMetierException autre = refus(() -> deposer(99L, "constat.pdf", PDF));
+        RegleMetierException inexistant = refus(() -> service.ajouterPiece(42L, 8L, "constat.pdf",
+                "application/pdf", PDF.length, new ByteArrayInputStream(PDF)));
+
+        assertEquals("Sinistre introuvable.", autre.getMessage());
+        assertEquals(inexistant.getMessage(), autre.getMessage());
+        verifierRienDeDepose();
+    }
+
+    @Test
+    void leNomDOrigineEstNettoyeDeSonDossierEtDesCaracteresDeControle() {
+        PieceJustificative piece = deposer(42L, "..\\..\\dossier/constat\n.pdf", PDF);
+
+        assertEquals("constat.pdf", piece.getNomOriginal());
+    }
+
+    @Test
+    void uneEcritureEnEchecNeLaisseAucunFichier() throws IOException {
+        when(pieceDao.save(any())).thenThrow(new IllegalStateException("base"));
+
+        assertThrows(IllegalStateException.class, () -> deposer(42L, "constat.pdf", PDF));
+        try (var fichiers = Files.walk(depot)) {
+            assertEquals(0, fichiers.filter(Files::isRegularFile).count());
+        }
+    }
+
+    @Test
+    void unClientNeVoitQueLesPiecesDeSesSinistres() {
+        PieceJustificative piece = new PieceJustificative();
+        piece.setSinistre(sinistre);
+        when(pieceDao.findById(3L)).thenReturn(Optional.of(piece));
+
+        assertTrue(service.pieceAccessible(3L, Role.CLIENT, 42L).isPresent());
+        assertFalse(service.pieceAccessible(3L, Role.CLIENT, 99L).isPresent());
+        assertFalse(service.pieceAccessible(3L, Role.CLIENT, null).isPresent());
+        assertTrue(service.pieceAccessible(3L, Role.AGENT, null).isPresent());
+        assertTrue(service.pieceAccessible(3L, Role.ADMIN, null).isPresent());
+        assertFalse(service.pieceAccessible(4L, Role.ADMIN, null).isPresent());
+    }
+
+    @Test
+    void unCheminHorsDuDossierDeDepotEstRefuse() {
+        PieceJustificative piece = new PieceJustificative();
+        piece.setCheminStockage("../secret");
+
+        assertThrows(IllegalStateException.class, () -> service.fichierDe(piece));
     }
 }

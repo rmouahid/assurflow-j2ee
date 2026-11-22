@@ -623,4 +623,132 @@ class ContratServiceTest {
         modificationRefusee(c, modification(1L, Set.of(10L), DEBUT, DEBUT, FrequencePaiement.MENSUELLE),
                 ContratService.DATE_FIN_AVANT_DEBUT);
     }
+
+    // --- Renouvellement (#61) -------------------------------------------------------
+
+    private static final LocalDate AUJOURDHUI = LocalDate.of(2026, 11, 21);
+
+    /** Contrat 50 du client 5 : auto, vol + incendie, mensuel, au statut et à la date de fin donnés. */
+    private Contrat contratARenouveler(StatutContrat statut, LocalDate fin) {
+        Contrat c = new Contrat();
+        c.setId(50L);
+        c.setNumero("CTR-2025-000050");
+        c.setClient(client);
+        c.setStatut(statut);
+        c.setTypeAssurance(auto);
+        c.getGaranties().addAll(Set.of(vol, incendie));
+        c.setDateDebut(fin.minusYears(1).plusDays(1));
+        c.setDateFin(fin);
+        c.setFrequencePaiement(FrequencePaiement.TRIMESTRIELLE);
+        c.setPrime(new BigDecimal("300.00"));
+        when(contratDao.findById(50L)).thenReturn(Optional.of(c));
+        when(contratDao.findRenouvellement(50L)).thenReturn(Optional.empty());
+        return c;
+    }
+
+    @Test
+    void renouvelerUnContratActifCreeUnContratEnAttenteLieALAncien() {
+        Contrat ancien = contratARenouveler(StatutContrat.ACTIF, AUJOURDHUI.plusDays(30));
+        Utilisateur agent = agent3();
+
+        Contrat nouveau = service.renouveler(50L, 3L, AUJOURDHUI);
+
+        assertEquals("CTR-2026-000001", nouveau.getNumero());
+        assertEquals(StatutContrat.EN_ATTENTE, nouveau.getStatut());
+        assertSame(ancien, nouveau.getContratOrigine());
+        assertSame(client, nouveau.getClient());
+        assertSame(auto, nouveau.getTypeAssurance());
+        assertEquals(Set.of(vol, incendie), nouveau.getGaranties());
+        assertEquals(new BigDecimal("375.50"), nouveau.getPrime());
+        assertEquals(FrequencePaiement.TRIMESTRIELLE, nouveau.getFrequencePaiement());
+        assertSame(agent, nouveau.getAgent());
+        assertEquals(AUJOURDHUI.plusDays(31), nouveau.getDateDebut());
+        assertEquals(AUJOURDHUI.plusDays(31).plusYears(1).minusDays(1), nouveau.getDateFin());
+        assertEquals(StatutContrat.ACTIF, ancien.getStatut());
+        verify(contratDao).save(nouveau);
+    }
+
+    @Test
+    void unContratActifAExactement60JoursDeSaFinEstRenouvelable() {
+        contratARenouveler(StatutContrat.ACTIF, AUJOURDHUI.plusDays(60));
+        assertEquals(StatutContrat.EN_ATTENTE, service.renouveler(50L, null, AUJOURDHUI).getStatut());
+    }
+
+    @Test
+    void unContratExpireRecommenceAujourdhui() {
+        contratARenouveler(StatutContrat.EXPIRE, AUJOURDHUI.minusMonths(2));
+
+        Contrat nouveau = service.renouveler(50L, null, AUJOURDHUI);
+
+        assertEquals(AUJOURDHUI, nouveau.getDateDebut());
+        assertEquals(AUJOURDHUI.plusYears(1).minusDays(1), nouveau.getDateFin());
+    }
+
+    @Test
+    void lesGarantiesInactivesOuPlusDisponiblesNeSontPasReprises() {
+        contratARenouveler(StatutContrat.ACTIF, AUJOURDHUI.plusDays(10));
+        incendie.setActif(false);
+
+        Contrat nouveau = service.renouveler(50L, null, AUJOURDHUI);
+
+        assertEquals(Set.of(vol), nouveau.getGaranties());
+        assertEquals(new BigDecimal("350.00"), nouveau.getPrime());
+
+        auto.getGarantiesDisponibles().remove(vol);
+        incendie.setActif(true);
+        when(contratDao.findRenouvellement(50L)).thenReturn(Optional.empty());
+        assertEquals(Set.of(incendie), service.renouveler(50L, null, AUJOURDHUI).getGaranties());
+    }
+
+    /** Le renouvellement est refusé avec ce message et aucun contrat n'est créé. */
+    private void renouvellementRefuse(String message) {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.renouveler(50L, 3L, AUJOURDHUI));
+        assertEquals(message, erreur.getMessage());
+        verify(contratDao, never()).save(any());
+    }
+
+    @Test
+    void unContratActifAPlusDe60JoursDeSaFinNEstPasRenouvelable() {
+        contratARenouveler(StatutContrat.ACTIF, AUJOURDHUI.plusDays(61));
+        renouvellementRefuse(ContratService.RENOUVELLEMENT_TROP_TOT);
+    }
+
+    @Test
+    void unStatutNonEligibleNEstPasRenouvelable() {
+        for (StatutContrat statut : new StatutContrat[] {
+                StatutContrat.EN_ATTENTE, StatutContrat.SUSPENDU, StatutContrat.RESILIE}) {
+            contratARenouveler(statut, AUJOURDHUI.plusDays(10));
+            renouvellementRefuse(ContratService.STATUT_NON_RENOUVELABLE);
+        }
+    }
+
+    @Test
+    void unContratDejaRenouveleNePeutPasLEtreUneSecondeFois() {
+        contratARenouveler(StatutContrat.ACTIF, AUJOURDHUI.plusDays(10));
+        when(contratDao.findRenouvellement(50L)).thenReturn(Optional.of(new Contrat()));
+        renouvellementRefuse("Ce contrat a déjà été renouvelé.");
+    }
+
+    @Test
+    void sansAucuneGarantieEncoreDisponibleLeRenouvellementEstRefuse() {
+        contratARenouveler(StatutContrat.EXPIRE, AUJOURDHUI.minusDays(5));
+        vol.setActif(false);
+        incendie.setActif(false);
+        renouvellementRefuse(ContratService.AUCUNE_GARANTIE_DISPONIBLE);
+    }
+
+    @Test
+    void leBoutonRenouvelerSuitLesMemesRegles() {
+        Contrat actifProche = contratARenouveler(StatutContrat.ACTIF, AUJOURDHUI.plusDays(30));
+        assertTrue(service.peutEtreRenouvele(actifProche, false, AUJOURDHUI));
+        assertFalse(service.peutEtreRenouvele(actifProche, true, AUJOURDHUI));
+
+        assertTrue(service.peutEtreRenouvele(contratARenouveler(StatutContrat.EXPIRE, AUJOURDHUI.minusDays(1)),
+                false, AUJOURDHUI));
+        assertFalse(service.peutEtreRenouvele(contratARenouveler(StatutContrat.ACTIF, AUJOURDHUI.plusDays(90)),
+                false, AUJOURDHUI));
+        assertFalse(service.peutEtreRenouvele(contratARenouveler(StatutContrat.SUSPENDU, AUJOURDHUI.plusDays(5)),
+                false, AUJOURDHUI));
+    }
 }

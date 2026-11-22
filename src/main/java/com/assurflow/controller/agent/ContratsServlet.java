@@ -43,7 +43,8 @@ import java.util.StringJoiner;
  * {@code /agent/contrats}, la recherche paginée, {@code /agent/contrats/{id}}, la fiche
  * d'un contrat, {@code POST /agent/contrats/{id}/{action}}, ses changements de statut, et
  * {@code /agent/contrats/nouveau}, la création d'un contrat pour un client, et
- * {@code /agent/contrats/{id}/modifier}, sa modification.
+ * {@code /agent/contrats/{id}/modifier}, sa modification, et
+ * {@code POST /agent/contrats/{id}/renouveler}, son renouvellement.
  *
  * <p>Paramètres de la liste, tous facultatifs et conservés dans l'URL :
  * {@code q} (numéro de contrat, numéro client, nom ou prénom), {@code type}
@@ -58,6 +59,7 @@ public class ContratsServlet extends BaseServlet {
     private static final String VUE_FORMULAIRE = "agent/contrat-form";
     private static final String NOUVEAU = "nouveau";
     private static final String MODIFIER = "modifier";
+    private static final String RENOUVELER = "renouveler";
 
     static final String CLIENT_INTROUVABLE = "Client introuvable.";
     static final String NON_MODIFIABLE = "Ce contrat ne peut plus être modifié.";
@@ -117,6 +119,10 @@ public class ContratsServlet extends BaseServlet {
         String action = segments.size() == 2 ? segments.get(1) : "";
         if (id != null && action.equals(MODIFIER)) {
             modifierContrat(req, resp, id);
+            return;
+        }
+        if (id != null && action.equals(RENOUVELER)) {
+            renouvelerContrat(req, resp, id);
             return;
         }
         if (id == null || !ACTIONS.containsKey(action)) {
@@ -243,6 +249,23 @@ public class ContratsServlet extends BaseServlet {
         req.setAttribute("valeurs", valeurs);
         req.setAttribute("erreurs", erreurs);
         render(req, resp, VUE_FORMULAIRE);
+    }
+
+    /**
+     * {@code POST /agent/contrats/{id}/renouveler} : {@code ContratService.renouveler}, puis
+     * redirection vers le nouveau contrat ; en cas de refus, retour sur la fiche avec le message.
+     */
+    private void renouvelerContrat(HttpServletRequest req, HttpServletResponse resp, Long id)
+            throws IOException {
+        try {
+            Contrat nouveau = contratService.renouveler(id, utilisateurCourant(req).id());
+            flash(req, "success", "Le contrat " + nouveau.getNumero()
+                    + " a été créé en renouvellement. Il est en attente de validation.");
+            redirect(req, resp, "/agent/contrats/" + nouveau.getId());
+        } catch (RegleMetierException e) {
+            flash(req, "danger", e.getMessage());
+            redirect(req, resp, "/agent/contrats/" + id);
+        }
     }
 
     /**
@@ -421,7 +444,10 @@ public class ContratsServlet extends BaseServlet {
         req.setAttribute("garanties", garanties);
         req.setAttribute("echeances", paiementDao.findByContrat(id));
         req.setAttribute("sinistres", sinistreDao.findByContrat(id));
-        req.setAttribute("renouvellement", contratDao.findRenouvellement(id).orElse(null));
+        Contrat renouvellement = contratDao.findRenouvellement(id).orElse(null);
+        req.setAttribute("renouvellement", renouvellement);
+        req.setAttribute("renouvelable",
+                contratService.peutEtreRenouvele(contrat.get(), renouvellement != null, LocalDate.now()));
         req.setAttribute("formatDate", FORMAT_DATE);
         render(req, resp, VUE_FICHE);
     }

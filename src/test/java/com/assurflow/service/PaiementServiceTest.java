@@ -325,4 +325,19 @@ class PaiementServiceTest {
         assertEquals(List.of(new BigDecimal("0.33"), new BigDecimal("0.33"), new BigDecimal("0.34")),
                 PaiementService.repartir(new BigDecimal("1.00"), 3));
     }
+
+    @Test
+    void aLExpirationSeulesLesEcheancesEnAttenteApresLaFinSontAnnulees() {
+        LocalDate fin = DEBUT.plusYears(1).minusDays(1);
+        Paiement avantFin = echeance("250.00", StatutPaiement.EN_ATTENTE, fin.minusMonths(1));
+        Paiement apresFin = echeance("250.00", StatutPaiement.EN_ATTENTE, fin.plusDays(10));
+        Paiement payeeApresFin = echeance("250.00", StatutPaiement.PAYE, fin.plusDays(20));
+        existantes.addAll(List.of(avantFin, apresFin, payeeApresFin));
+
+        service.annulerEcheancesApres(contrat("1000.00", FrequencePaiement.TRIMESTRIELLE, DEBUT), fin);
+
+        assertEquals(StatutPaiement.EN_ATTENTE, avantFin.getStatut());
+        assertEquals(StatutPaiement.ANNULE, apresFin.getStatut());
+        assertEquals(StatutPaiement.PAYE, payeeApresFin.getStatut());
+    }
 }

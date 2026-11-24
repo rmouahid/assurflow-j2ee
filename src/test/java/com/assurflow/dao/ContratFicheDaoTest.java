@@ -101,4 +101,21 @@ class ContratFicheDaoTest {
                 + " ORDER BY s.dateDeclaration DESC, s.id DESC", Sinistre.class);
         verify(requete).setParameter("contratId", 3L);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void findEchusChercheLesActifsEtSuspendusDontLaFinEstPassee() {
+        TypedQuery<Contrat> requete = mock(TypedQuery.class, RETURNS_SELF);
+        when(em.createQuery(anyString(), eq(Contrat.class))).thenReturn(requete);
+        when(requete.getResultList()).thenReturn(List.of());
+        java.time.LocalDate aujourdhui = java.time.LocalDate.of(2026, 11, 22);
+
+        contrats.findEchus(aujourdhui);
+
+        verify(em).createQuery(
+                "SELECT c FROM Contrat c WHERE c.statut IN :statuts AND c.dateFin < :aujourdhui", Contrat.class);
+        verify(requete).setParameter("statuts", List.of(
+                com.assurflow.model.StatutContrat.ACTIF, com.assurflow.model.StatutContrat.SUSPENDU));
+        verify(requete).setParameter("aujourdhui", aujourdhui);
+    }
 }

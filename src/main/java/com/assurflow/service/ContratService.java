@@ -180,6 +180,33 @@ public class ContratService {
     }
 
     /**
+     * Expire les contrats échus (conception 7.2) : chaque contrat {@code ACTIF} ou
+     * {@code SUSPENDU} dont la date de fin est passée devient {@code EXPIRE}, et ses
+     * échéances en attente datées après sa fin sont annulées. Tout se fait dans une seule
+     * transaction. Appelé au démarrage puis chaque nuit par {@code ExpirationListener}.
+     *
+     * @return le nombre de contrats expirés
+     */
+    public int expirerContratsEchus(LocalDate aujourdhui) {
+        return Tx.call(em -> {
+            int expires = 0;
+            for (Contrat c : contratDao.findEchus(aujourdhui)) {
+                boolean echu = (c.getStatut() == StatutContrat.ACTIF || c.getStatut() == StatutContrat.SUSPENDU)
+                        && c.getDateFin().isBefore(aujourdhui);
+                if (!echu) {
+                    continue;
+                }
+                verifierTransition(c.getStatut(), StatutContrat.EXPIRE);
+                c.setStatut(StatutContrat.EXPIRE);
+                paiementService.annulerEcheancesApres(c, c.getDateFin());
+                contratDao.save(c);
+                expires++;
+            }
+            return expires;
+        });
+    }
+
+    /**
      * Indique si l'agent peut renouveler le contrat (conception 7.2 et 15) : {@code ACTIF}
      * à moins de {@value #DELAI_RENOUVELLEMENT_JOURS} jours de sa fin, ou {@code EXPIRE},
      * et pas déjà renouvelé. Sert au bouton « Renouveler » ; {@link #renouveler} revérifie.

@@ -751,4 +751,54 @@ class ContratServiceTest {
         assertFalse(service.peutEtreRenouvele(contratARenouveler(StatutContrat.SUSPENDU, AUJOURDHUI.plusDays(5)),
                 false, AUJOURDHUI));
     }
+
+    // --- Expiration automatique (#62) -------------------------------------------------
+
+    private static Contrat contratEchu(long id, StatutContrat statut, LocalDate fin) {
+        Contrat c = new Contrat();
+        c.setId(id);
+        c.setStatut(statut);
+        c.setDateFin(fin);
+        return c;
+    }
+
+    @Test
+    void lesContratsActifsEtSuspendusEchusExpirent() {
+        Contrat actif = contratEchu(61L, StatutContrat.ACTIF, AUJOURDHUI.minusDays(1));
+        Contrat suspendu = contratEchu(62L, StatutContrat.SUSPENDU, AUJOURDHUI.minusMonths(3));
+        when(contratDao.findEchus(AUJOURDHUI)).thenReturn(List.of(actif, suspendu));
+
+        assertEquals(2, service.expirerContratsEchus(AUJOURDHUI));
+
+        assertEquals(StatutContrat.EXPIRE, actif.getStatut());
+        assertEquals(StatutContrat.EXPIRE, suspendu.getStatut());
+        verify(paiementService).annulerEcheancesApres(actif, actif.getDateFin());
+        verify(paiementService).annulerEcheancesApres(suspendu, suspendu.getDateFin());
+        verify(contratDao).save(actif);
+        verify(contratDao).save(suspendu);
+        verify(tx).commit();
+    }
+
+    @Test
+    void lesContratsEnAttenteOuNonEchusNeChangentPas() {
+        Contrat enAttente = contratEchu(63L, StatutContrat.EN_ATTENTE, AUJOURDHUI.minusDays(5));
+        Contrat finitAujourdhui = contratEchu(64L, StatutContrat.ACTIF, AUJOURDHUI);
+        Contrat futur = contratEchu(65L, StatutContrat.ACTIF, AUJOURDHUI.plusMonths(2));
+        when(contratDao.findEchus(AUJOURDHUI)).thenReturn(List.of(enAttente, finitAujourdhui, futur));
+
+        assertEquals(0, service.expirerContratsEchus(AUJOURDHUI));
+
+        assertEquals(StatutContrat.EN_ATTENTE, enAttente.getStatut());
+        assertEquals(StatutContrat.ACTIF, finitAujourdhui.getStatut());
+        assertEquals(StatutContrat.ACTIF, futur.getStatut());
+        verify(contratDao, never()).save(any());
+        verifyNoInteractions(paiementService);
+    }
+
+    @Test
+    void sansContratEchuRienNEstFait() {
+        when(contratDao.findEchus(AUJOURDHUI)).thenReturn(List.of());
+        assertEquals(0, service.expirerContratsEchus(AUJOURDHUI));
+        verify(contratDao, never()).save(any());
+    }
 }

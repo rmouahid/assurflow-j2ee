@@ -155,6 +155,21 @@ public class PaiementService {
     }
 
     /**
+     * Passe en {@code ANNULE} les échéances {@code EN_ATTENTE} du contrat dont la date est
+     * après {@code date} (fin du contrat, à son expiration) ; les autres ne changent pas.
+     */
+    public void annulerEcheancesApres(Contrat c, LocalDate date) {
+        Tx.run(em -> {
+            for (Paiement p : echeancesEnAttente(c)) {
+                if (p.getDateEcheance().isAfter(date)) {
+                    p.setStatut(StatutPaiement.ANNULE);
+                    paiementDao.save(p);
+                }
+            }
+        });
+    }
+
+    /**
      * Répartit {@code montant} sur les dates : chaque échéance vaut montant / nombre
      * arrondi au centime inférieur, et la dernière reçoit le reste.
      */

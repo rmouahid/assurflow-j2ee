@@ -1,5 +1,7 @@
 package com.assurflow.controller.admin;
 
+import com.assurflow.ai.LlmIndisponibleException;
+import com.assurflow.ai.SyntheseService;
 import com.assurflow.controller.BaseServlet;
 import com.assurflow.controller.agent.StatistiquesServlet;
 import com.assurflow.service.RegleMetierException;
@@ -10,7 +12,9 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -26,17 +30,36 @@ import java.util.Map;
  * {@link StatistiquesServlet}) et y ajoute les finances, la courbe des revenus et les
  * indicateurs de performance.
  */
-@WebServlet("/admin/statistiques")
+@WebServlet({"/admin/statistiques", "/admin/statistiques/analyse"})
 public class StatistiquesAdminServlet extends BaseServlet {
 
     private static final String VUE = "admin/statistiques";
     private static final DateTimeFormatter FORMAT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-    private final StatistiqueService statistiqueService = new StatistiqueService();
+    static final String CHEMIN = "/admin/statistiques";
+    /** Attribut de session : synthèse IA à afficher une fois après la redirection (PRG). */
+    static final String SYNTHESE = "syntheseIA";
+
+    private final StatistiqueService statistiqueService;
+    private final SyntheseService syntheseService;
+
+    public StatistiquesAdminServlet() {
+        this(new StatistiqueService(), new SyntheseService());
+    }
+
+    StatistiquesAdminServlet(StatistiqueService statistiqueService, SyntheseService syntheseService) {
+        this.statistiqueService = statistiqueService;
+        this.syntheseService = syntheseService;
+    }
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
+        if (!CHEMIN.equals(req.getServletPath())) {
+            // l'analyse se demande en POST ; un GET sur son adresse revient à la page
+            redirect(req, resp, CHEMIN);
+            return;
+        }
         LocalDate aujourdhui = LocalDate.now();
         String duSaisi = Params.texte(req.getParameter("du"));
         String auSaisi = Params.texte(req.getParameter("au"));
@@ -69,7 +92,57 @@ public class StatistiquesAdminServlet extends BaseServlet {
         req.setAttribute("valeurs", valeurs);
         req.setAttribute("donneesJson", StatistiquesServlet.json(donneesGraphiques(tableau)));
         req.setAttribute("formatDate", FORMAT_DATE);
+        req.setAttribute("iaConfiguree", syntheseService.estConfigure());
+        HttpSession session = req.getSession(false);
+        if (session != null && session.getAttribute(SYNTHESE) instanceof Synthese synthese) {
+            session.removeAttribute(SYNTHESE);
+            req.setAttribute("synthese", synthese);
+        }
         render(req, resp, VUE);
+    }
+
+    /**
+     * POST {@code /admin/statistiques/analyse} avec {@code du} et {@code au} : demande au modèle une
+     * synthèse des indicateurs agrégés de la période, puis revient sur la page de la même période.
+     */
+    @Override
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        if (!"/admin/statistiques/analyse".equals(req.getServletPath())) {
+            notFound(resp);
+            return;
+        }
+        LocalDate du = Params.date(Params.texte(req.getParameter("du")));
+        LocalDate au = Params.date(Params.texte(req.getParameter("au")));
+        if (du == null || au == null) {
+            flash(req, "danger", StatistiquesServlet.DATE_INVALIDE);
+            redirect(req, resp, CHEMIN);
+            return;
+        }
+        String retour = CHEMIN + "?du=" + du + "&au=" + au;
+        try {
+            TableauAdmin tableau = statistiqueService.tableauAdmin(du, au);
+            req.getSession().setAttribute(SYNTHESE, new Synthese(du, au, syntheseService.analyser(tableau)));
+            redirect(req, resp, retour + "#synthese-ia");
+        } catch (RegleMetierException | LlmIndisponibleException e) {
+            flash(req, "danger", e.getMessage());
+            redirect(req, resp, retour);
+        }
+    }
+
+    /** Synthèse IA d'une période ; getters pour l'EL. */
+    public record Synthese(LocalDate du, LocalDate au, String texte) implements Serializable {
+
+        public LocalDate getDu() {
+            return du;
+        }
+
+        public LocalDate getAu() {
+            return au;
+        }
+
+        public String getTexte() {
+            return texte;
+        }
     }
 
     /** Données des graphiques de l'agent, plus la courbe {@code revenusParMois}. */

@@ -121,8 +121,49 @@ déjà en JSON échappé par la servlet ; ${formatDate} : format des dates.
 
 <div class="card mb-4">
     <div class="card-body">
-        <h2 class="h5 card-title">Synthèse IA</h2>
-        <div id="synthese-ia"></div>
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+            <div>
+                <h2 class="h5 card-title mb-1">Synthèse IA</h2>
+                <p class="small text-body-secondary mb-0">
+                    Seuls les indicateurs agrégés de la période affichée sont envoyés au modèle :
+                    aucun nom, e-mail ni numéro de client ou de contrat.
+                </p>
+            </div>
+            <c:choose>
+                <c:when test="${iaConfiguree}">
+                    <form method="post" action="${ctx}/admin/statistiques/analyse" id="form-analyse">
+                        <%@ include file="/WEB-INF/views/common/_csrf.jsp" %>
+                        <input type="hidden" name="du" value="${admin.activite.du}">
+                        <input type="hidden" name="au" value="${admin.activite.au}">
+                        <button type="submit" class="btn btn-primary">Analyser</button>
+                    </form>
+                </c:when>
+                <c:otherwise>
+                    <button type="button" class="btn btn-outline-secondary" disabled>L'assistant n'est pas configuré.</button>
+                </c:otherwise>
+            </c:choose>
+        </div>
+        <div id="synthese-ia">
+            <c:if test="${not empty synthese}">
+                <p class="small text-body-secondary mb-1">
+                    Période du ${synthese.du.format(formatDate)} au ${synthese.au.format(formatDate)}
+                </p>
+                <div class="message-ia-texte"><c:out value="${synthese.texte}"/></div>
+            </c:if>
+        </div>
+        <script>
+            // l'appel au modèle prend quelques secondes : un seul envoi
+            (function () {
+                var form = document.getElementById('form-analyse');
+                if (form) {
+                    form.addEventListener('submit', function () {
+                        var bouton = form.querySelector('button');
+                        bouton.disabled = true;
+                        bouton.textContent = 'Analyse en cours…';
+                    });
+                }
+            })();
+        </script>
     </div>
 </div>
 

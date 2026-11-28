@@ -14,6 +14,7 @@ import com.assurflow.dao.ContratDao;
 import com.assurflow.dao.GarantieDao;
 import com.assurflow.dao.PieceRequiseDao;
 import com.assurflow.dao.SinistreDao;
+import com.assurflow.dao.TypeAssuranceDao;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.Garantie;
 import com.assurflow.model.PieceRequise;
@@ -28,6 +29,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,7 +47,9 @@ class OutilsAssistantTest {
     private final SinistreDao sinistreDao = mock(SinistreDao.class);
     private final GarantieDao garantieDao = mock(GarantieDao.class);
     private final PieceRequiseDao pieceRequiseDao = mock(PieceRequiseDao.class);
-    private final OutilsAssistant outils = new OutilsAssistant(CLIENT, contratDao, sinistreDao, garantieDao, pieceRequiseDao);
+    private final TypeAssuranceDao typeAssuranceDao = mock(TypeAssuranceDao.class);
+    private final OutilsAssistant outils = new OutilsAssistant(CLIENT, contratDao, sinistreDao, garantieDao, pieceRequiseDao,
+            typeAssuranceDao);
 
     @Test
     void lesSixSchemasNExposentAucunIdentifiantClient() throws JsonProcessingException {
@@ -110,6 +114,10 @@ class OutilsAssistantTest {
     @Test
     void catalogueGarantiesExposeLesConditionsDesGarantiesActives() throws JsonProcessingException {
         when(garantieDao.findActives()).thenReturn(List.of(garantie()));
+        when(typeAssuranceDao.findAllAvecGaranties()).thenReturn(List.of(
+                type("Assurance auto", true, garantie()),
+                type("Assurance habitation", true),
+                type("Ancienne formule auto", false, garantie())));
 
         JsonNode resultat = executer("catalogue_garanties", "{}").get(0);
 
@@ -118,6 +126,7 @@ class OutilsAssistantTest {
         assertEquals(5000, resultat.path("plafond").asInt());
         assertEquals(200, resultat.path("franchise").asInt());
         assertEquals(75, resultat.path("tarifAnnuel").asInt());
+        assertEquals("[\"Assurance auto\"]", resultat.path("typesAssurance").toString());
         verify(garantieDao).findActives();
         verifyNoInteractions(contratDao, sinistreDao, pieceRequiseDao);
     }
@@ -235,6 +244,14 @@ class OutilsAssistantTest {
         sinistre.setDateDeclaration(date);
         sinistre.setDateSurvenance(date.toLocalDate().minusDays(1));
         return sinistre;
+    }
+
+    private static TypeAssurance type(String nom, boolean actif, Garantie... garanties) {
+        TypeAssurance type = new TypeAssurance();
+        type.setNom(nom);
+        type.setActif(actif);
+        type.setGarantiesDisponibles(new HashSet<>(Set.of(garanties)));
+        return type;
     }
 
     private static Garantie garantie() {

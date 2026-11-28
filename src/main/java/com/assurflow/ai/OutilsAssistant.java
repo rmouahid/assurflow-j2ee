@@ -4,10 +4,12 @@ import com.assurflow.dao.ContratDao;
 import com.assurflow.dao.GarantieDao;
 import com.assurflow.dao.PieceRequiseDao;
 import com.assurflow.dao.SinistreDao;
+import com.assurflow.dao.TypeAssuranceDao;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.Garantie;
 import com.assurflow.model.Sinistre;
 import com.assurflow.model.StatutContrat;
+import com.assurflow.model.TypeAssurance;
 import com.assurflow.model.TypeSinistre;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -41,19 +43,22 @@ public class OutilsAssistant {
     private final SinistreDao sinistreDao;
     private final GarantieDao garantieDao;
     private final PieceRequiseDao pieceRequiseDao;
+    private final TypeAssuranceDao typeAssuranceDao;
 
     /** {@code clientId} est fourni par l'application à partir de la session. */
     public OutilsAssistant(Long clientId) {
-        this(clientId, new ContratDao(), new SinistreDao(), new GarantieDao(), new PieceRequiseDao());
+        this(clientId, new ContratDao(), new SinistreDao(), new GarantieDao(), new PieceRequiseDao(),
+                new TypeAssuranceDao());
     }
 
     OutilsAssistant(Long clientId, ContratDao contratDao, SinistreDao sinistreDao,
-                    GarantieDao garantieDao, PieceRequiseDao pieceRequiseDao) {
+                    GarantieDao garantieDao, PieceRequiseDao pieceRequiseDao, TypeAssuranceDao typeAssuranceDao) {
         this.clientId = Objects.requireNonNull(clientId);
         this.contratDao = contratDao;
         this.sinistreDao = sinistreDao;
         this.garantieDao = garantieDao;
         this.pieceRequiseDao = pieceRequiseDao;
+        this.typeAssuranceDao = typeAssuranceDao;
     }
 
     public List<OutilDefinition> definitions() {
@@ -106,7 +111,7 @@ public class OutilsAssistant {
         return switch (outil) {
             case MES_CONTRATS -> mesContrats(texte);
             case GARANTIES_DU_CONTRAT -> garantiesDuContrat(texte);
-            case CATALOGUE_GARANTIES -> garanties(garantieDao.findActives().stream());
+            case CATALOGUE_GARANTIES -> catalogue();
             case MES_SINISTRES -> mesSinistres();
             case STATUT_SINISTRE -> statutSinistre(texte);
             case PIECES_REQUISES -> piecesRequises(TypeSinistre.valueOf(texte));
@@ -139,6 +144,26 @@ public class OutilsAssistant {
                     return resultat;
                 })
                 .orElseGet(() -> erreur("introuvable"));
+    }
+
+    /**
+     * Garanties actives, chacune avec les types d'assurance actifs qui la proposent : le modèle
+     * peut ainsi répondre à « quelles garanties pour l'assurance auto ? » sans contrat du client.
+     */
+    private ArrayNode catalogue() {
+        List<TypeAssurance> types = typeAssuranceDao.findAllAvecGaranties().stream()
+                .filter(TypeAssurance::isActif)
+                .toList();
+        ArrayNode resultat = garanties(garantieDao.findActives().stream());
+        resultat.forEach(noeud -> {
+            ArrayNode proposeePar = ((ObjectNode) noeud).putArray("typesAssurance");
+            String code = noeud.get("code").asText();
+            types.stream()
+                    .filter(type -> type.getGarantiesDisponibles().stream()
+                            .anyMatch(garantie -> code.equals(garantie.getCode())))
+                    .forEach(type -> proposeePar.add(type.getNom()));
+        });
+        return resultat;
     }
 
     private static ArrayNode garanties(Stream<Garantie> garanties) {
@@ -195,7 +220,8 @@ public class OutilsAssistant {
                 "statut", false, StatutContrat.values()),
         GARANTIES_DU_CONTRAT("garanties_du_contrat", "Liste les garanties souscrites pour un contrat du client.",
                 "numero", true),
-        CATALOGUE_GARANTIES("catalogue_garanties", "Liste les garanties actives et précise ce qu'elles couvrent.",
+        CATALOGUE_GARANTIES("catalogue_garanties",
+                "Liste les garanties actives, ce qu'elles couvrent et les types d'assurance qui les proposent.",
                 null, false),
         MES_SINISTRES("mes_sinistres", "Liste les sinistres du client connecté, du plus récent au plus ancien.",
                 null, false),

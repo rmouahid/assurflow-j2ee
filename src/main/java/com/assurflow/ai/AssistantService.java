@@ -31,6 +31,8 @@ public class AssistantService {
     public static final int MESSAGES_CONTEXTE = 10;
     public static final int TOURS_OUTILS_MAX = 5;
     public static final int QUESTION_MAX = 1000;
+    /** Messages affichés sur la page de discussion. */
+    public static final int HISTORIQUE_AFFICHE = 50;
 
     static final String LIMITE_ATTEINTE = "Vous avez atteint la limite de 20 messages par heure.";
     static final String QUESTION_VIDE = "Écrivez votre question.";
@@ -57,6 +59,16 @@ public class AssistantService {
         this.outilsDuClient = outilsDuClient;
         this.horloge = horloge;
         this.consigne = consigneSysteme();
+    }
+
+    /** Faux quand {@code AI_API_KEY} ou {@code AI_MODEL} manque : la page l'annonce dès l'affichage. */
+    public boolean estConfigure() {
+        return !(llm instanceof LlmNonConfigure);
+    }
+
+    /** Les 50 derniers messages du client, du plus ancien au plus récent. */
+    public List<MessageIA> historique(Long clientId) {
+        return messageDao.findDerniers(Objects.requireNonNull(clientId), HISTORIQUE_AFFICHE);
     }
 
     /**

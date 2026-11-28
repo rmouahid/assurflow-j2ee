@@ -1,6 +1,7 @@
 package com.assurflow.ai;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -176,6 +177,17 @@ class AssistantServiceTest {
 
         assertEquals("L'assistant n'est pas configuré.", e.getMessage());
         verify(messageDao, never()).save(any());
+    }
+
+    @Test
+    void historiqueEtConfiguration() {
+        List<MessageIA> messages = List.of(message(RoleMessage.UTILISATEUR, "Bonjour"));
+        when(messageDao.findDerniers(CLIENT, 50)).thenReturn(messages);
+
+        assertEquals(messages, service.historique(CLIENT));
+        assertTrue(service.estConfigure());
+        assertFalse(new AssistantService(new LlmNonConfigure(), messageDao, id -> outils, Clock.systemUTC())
+                .estConfigure());
     }
 
     @Test

@@ -100,8 +100,7 @@ ${ajoutPossible}, ${piecesRestantes} : ajout de pièces ; ${formatDate}, ${forma
 
         <c:if test="${ajoutPossible}">
             <form method="post" enctype="multipart/form-data" class="card card-body mb-4"
-                  action="${ctx}/client/sinistres/pieces?_csrf=${sessionScope.csrfToken}">
-                <input type="hidden" name="sinistreId" value="${sinistre.id}">
+                  action="${ctx}/client/sinistres/pieces?_csrf=${sessionScope.csrfToken}&amp;sinistreId=${sinistre.id}">
                 <label for="fichiers" class="form-label">Ajouter des pièces</label>
                 <input type="file" id="fichiers" name="fichiers" class="form-control" multiple
                        accept=".pdf,.jpg,.jpeg,.png">

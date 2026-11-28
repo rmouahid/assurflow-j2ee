@@ -18,8 +18,11 @@ import java.util.List;
 
 /**
  * Dépôt de pièces justificatives sur un sinistre du client : POST {@code multipart/form-data}
- * avec {@code sinistreId} et un ou plusieurs {@code fichiers}. Le jeton CSRF passe dans l'URL
- * ({@code ?_csrf=…}, voir {@code CsrfFilter}). Les règles sont dans {@link SinistreService}.
+ * avec un ou plusieurs {@code fichiers}. Le jeton CSRF et {@code sinistreId} passent dans l'URL
+ * ({@code ?_csrf=…&sinistreId=…}, voir {@code CsrfFilter}) : quand un fichier dépasse les limites
+ * de {@code @MultipartConfig}, Tomcat abandonne la lecture du corps entier et les champs du
+ * formulaire sont perdus ; seuls les paramètres de l'URL restent lisibles, ce qui permet de
+ * revenir sur la fiche du sinistre avec un message. Les règles sont dans {@link SinistreService}.
  *
  * <p>Le client est toujours celui de la session. Un fichier refusé n'empêche pas d'enregistrer
  * les autres ; les erreurs sont réunies dans un seul message.
@@ -36,6 +39,7 @@ public class PiecesServlet extends BaseServlet {
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         UtilisateurSession connecte = utilisateurCourant(req);
         Long clientId = connecte == null ? null : connecte.clientId();
+        // lu dans l'URL (voir la Javadoc) ; parse aussi le corps multipart, sans lever d'exception
         Long sinistreId = Params.entier(req.getParameter("sinistreId"));
         if (clientId == null || sinistreId == null) {
             notFound(resp);

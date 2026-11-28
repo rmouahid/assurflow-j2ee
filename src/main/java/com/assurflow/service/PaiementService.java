@@ -162,7 +162,7 @@ public class PaiementService {
      */
     public void annulerEcheancesApres(Contrat c, LocalDate date) {
         Tx.run(em -> {
-            for (Paiement p : echeancesEnAttente(c)) {
+            for (Paiement p : echeancesEnAttente(paiementDao.findByContratPourModification(c.getId()))) {
                 if (p.getDateEcheance().isAfter(date)) {
                     p.setStatut(StatutPaiement.ANNULE);
                     paiementDao.save(p);

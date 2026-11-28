@@ -281,4 +281,5 @@ et la page répond 404. Installer Tomcat 10.1.
 ## Documentation
 
 - [Document de conception et d'organisation](docs/conception/2026-10-23-design.md)
+- [Diagramme de classes](docs/conception/diagramme-classes.md) ([version PNG](docs/conception/diagramme-classes.png))
 - [Règles de contribution](CONTRIBUTING.md)

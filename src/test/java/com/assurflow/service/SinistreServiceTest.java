@@ -14,12 +14,14 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.assurflow.dao.CommentaireSinistreDao;
 import com.assurflow.dao.ContratDao;
 import com.assurflow.dao.HistoriqueStatutSinistreDao;
 import com.assurflow.dao.PieceJustificativeDao;
 import com.assurflow.dao.SinistreDao;
 import com.assurflow.dao.UtilisateurDao;
 import com.assurflow.model.Client;
+import com.assurflow.model.CommentaireSinistre;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.Garantie;
 import com.assurflow.model.HistoriqueStatutSinistre;
@@ -67,6 +69,7 @@ class SinistreServiceTest {
     private final UtilisateurDao utilisateurDao = mock(UtilisateurDao.class);
     private final EntityTransaction tx = mock(EntityTransaction.class);
     private final PieceJustificativeDao pieceDao = mock(PieceJustificativeDao.class);
+    private final CommentaireSinistreDao commentaireDao = mock(CommentaireSinistreDao.class);
     @TempDir
     Path depot;
     private SinistreService service;
@@ -105,7 +108,8 @@ class SinistreServiceTest {
         agent.setId(8L);
         when(utilisateurDao.findById(8L)).thenReturn(Optional.of(agent));
 
-        service = new SinistreService(sinistreDao, contratDao, historiqueDao, utilisateurDao, pieceDao, depot);
+        service = new SinistreService(sinistreDao, contratDao, historiqueDao, utilisateurDao, pieceDao, depot,
+                commentaireDao);
         sinistre = new Sinistre();
         sinistre.setId(7L);
         sinistre.setContrat(contrat);
@@ -602,5 +606,73 @@ class SinistreServiceTest {
         piece.setCheminStockage("../secret");
 
         assertThrows(IllegalStateException.class, () -> service.fichierDe(piece));
+    }
+
+    // ---- commentaires de l'agent ----
+
+    @Test
+    void unCommentaireEstEnregistreAvecSonAuteurEtSaVisibilite() {
+        Sinistre sinistre = sinistre(StatutSinistre.EN_ANALYSE);
+
+        CommentaireSinistre commentaire = service.commenter(7L, 8L, "  Expertise demandée au garage.  ", true);
+
+        assertSame(sinistre, commentaire.getSinistre());
+        assertSame(agent, commentaire.getAuteur());
+        assertEquals("Expertise demandée au garage.", commentaire.getContenu());
+        assertTrue(commentaire.isVisibleClient());
+        assertNotNull(commentaire.getDateCreation());
+        verify(commentaireDao).save(commentaire);
+        verify(tx).commit();
+    }
+
+    @Test
+    void unCommentaireInterneResteInterne() {
+        sinistre(StatutSinistre.EN_ANALYSE);
+
+        assertFalse(service.commenter(7L, 8L, "Facture à vérifier avec l'expert.", false).isVisibleClient());
+    }
+
+    @ParameterizedTest
+    @EnumSource(StatutSinistre.class)
+    void onPeutCommenterQuelQueSoitLeStatut(StatutSinistre statut) {
+        sinistre(statut);
+
+        service.commenter(7L, 8L, "Note de suivi.", false);
+
+        verify(commentaireDao).save(any());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void unCommentaireVideEstRefuse(String contenu) {
+        sinistre(StatutSinistre.EN_ANALYSE);
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.commenter(7L, 8L, contenu, true));
+
+        assertEquals("Le commentaire ne peut pas être vide.", erreur.getMessage());
+        verify(commentaireDao, never()).save(any());
+    }
+
+    @Test
+    void unCommentaireDe2000CaracteresPasseMaisPas2001() {
+        sinistre(StatutSinistre.EN_ANALYSE);
+
+        service.commenter(7L, 8L, "x".repeat(2000), false);
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.commenter(7L, 8L, "x".repeat(2001), false));
+
+        assertEquals("Le commentaire ne doit pas dépasser 2000 caractères.", erreur.getMessage());
+        verify(commentaireDao, times(1)).save(any());
+    }
+
+    @Test
+    void unCommentaireSurUnSinistreInconnuEstRefuse() {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.commenter(99L, 8L, "Bonjour", true));
+
+        assertEquals("Sinistre introuvable.", erreur.getMessage());
+        verify(commentaireDao, never()).save(any());
     }
 }

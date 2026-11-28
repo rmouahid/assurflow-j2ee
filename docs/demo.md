@@ -5,8 +5,7 @@ Parcours de **10 minutes** qui couvre chaque exigence du sujet (section 14 du
 un nouveau client, Paul Dupont, souscrit une assurance auto, se fait voler son autoradio et est
 indemnisé. L'agent et l'administrateur interviennent à chaque étape.
 
-Les étapes marquées ⏳ dépendent d'une fonctionnalité pas encore livrée au 28/11 (numéro d'issue
-indiqué). Elles seront à vérifier pendant la répétition qui suit le gel (#83).
+Toutes les étapes sont disponibles dans la version 1.0.0.
 
 ## Préparation (avant l'arrivée du jury)
 
@@ -43,13 +42,13 @@ indiqué). Elles seront à vérifier pendant la répétition qui suit le gel (#8
 | 3:15 | Agent | Sur la fiche du contrat, **Enregistrer** la première échéance (mode *Carte*). | Paiement **Payé**, historique des paiements. | Agent : enregistrer les paiements |
 | 3:45 | Client | **Mes paiements** : échéance payée, échéances à venir. | Paiements effectués, en attente, échéances. | Client : paiements |
 | 4:00 | Client | **Mes sinistres → Déclarer un sinistre** : contrat auto, garantie *Vol*, type *Vol*, date du jour, 1 200 €, « Vol de l'autoradio sur le parking de la gare. ». Sur la fiche, **ajouter `plainte.pdf`**. | Sinistre `SIN-2026-000021` **Déclaré**, pièce téléchargeable. Un `.exe` renommé en `.pdf` est refusé (à montrer si le temps le permet). | Client : déclarer un sinistre, pièces justificatives |
-| 5:00 | Agent | ⏳ (#71) **Sinistres** → ouvrir `SIN-2026-000021` → **Prendre en charge**, ajouter un commentaire visible du client, **Accepter**, **Indemniser** 1 050 € (montant ≤ plafond − franchise : 20 000 − 150 €). | Statuts Déclaré → En analyse → Accepté → Indemnisé, historique avec auteurs. | Agent : sinistres, changer le statut, commenter, indemniser |
+| 5:00 | Agent | **Sinistres** → ouvrir `SIN-2026-000021` → **Prendre en charge**, ajouter un commentaire en cochant « Visible par le client », **Accepter le sinistre**, **Indemniser** 1 050 € (montant ≤ plafond − franchise : 20 000 − 150 €). | Statuts Déclaré → En analyse → Accepté → Indemnisé, historique avec auteurs. | Agent : sinistres, changer le statut, commenter, indemniser |
 | 6:00 | Client | **Mes sinistres** puis **Mes demandes**. | Suivi du sinistre et de son historique ; demandes de souscription et sinistres réunis par date. | Client : suivre un sinistre, historique des demandes |
-| 6:30 | Client | ⏳ (#80) **Assistant** : cliquer sur les suggestions « Quels sont mes contrats actifs ? », « Où en est mon dernier sinistre ? », « Quels documents fournir pour un vol ? », « Quelle différence entre la garantie vol et la garantie incendie ? ». | Réponses tirées des données de Paul uniquement (outils limités au client connecté). | Client : assistant IA ; les 6 questions du sujet |
+| 6:30 | Client | **Assistant** : cliquer sur les suggestions « Quels sont mes contrats actifs ? », « Où en est mon dernier sinistre ? », « Quels documents fournir pour un vol ? », « Quelle différence entre la garantie vol et la garantie incendie ? ». | Réponses tirées des données de Paul uniquement (outils limités au client connecté). | Client : assistant IA ; les 6 questions du sujet |
 | 7:30 | Agent | **Clients** : rechercher « Dupont », ouvrir la fiche. **Statistiques** : changer la période. | Tous les clients sont consultables ; graphiques contrats, sinistres, clients. | Agent : clients, statistiques |
 | 8:15 | Admin | **Utilisateurs → Nouveau compte** : Nadia Rahmani, `agent3@assurflow.fr`, rôle *Agent*. Montrer la désactivation d'un compte. | Gestion des utilisateurs et des rôles. | Admin : utilisateurs, rôles |
 | 8:45 | Admin | **Types d'assurance → Nouveau type** : code `ANIMAUX`, *Assurance animaux*, 120 €, garanties *Responsabilité civile* et *Accident*. Revenir dans la fenêtre client : le type est proposé dans **Demander un contrat**. | Un nouveau type d'assurance sans écrire de code. | Admin : types d'assurance ; ajout facile d'un type |
-| 9:15 | Admin | ⏳ (#76) **Statistiques** : indicateurs financiers et de performance (chiffre d'affaires, sinistralité, délai de traitement, taux de refus). ⏳ (#81) **Analyser** : synthèse IA. | Statistiques globales ; l'IA ne reçoit que des chiffres agrégés. | Admin : statistiques globales, indicateurs ; IA pour les analyses |
+| 9:15 | Admin | **Statistiques** : indicateurs financiers et de performance (chiffre d'affaires, sinistralité, délai de traitement, taux de refus). **Analyser** : synthèse IA. Sur les données de démo, la sinistralité dépasse 100 % : quelques grosses indemnisations face à des primes encore jeunes, la synthèse le relève comme point d'attention. | Statistiques globales ; l'IA ne reçoit que des chiffres agrégés. | Admin : statistiques globales, indicateurs ; IA pour les analyses |
 | 9:45 | — | Conclure : version Spring Boot en cours (même base, mêmes entités), dépôt lançable en une commande. | | Refaire en Spring Boot |
 
 ## Si quelque chose se passe mal

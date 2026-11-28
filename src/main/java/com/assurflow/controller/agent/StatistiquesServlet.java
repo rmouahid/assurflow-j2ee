@@ -38,7 +38,7 @@ import java.util.function.Function;
 public class StatistiquesServlet extends BaseServlet {
 
     private static final String VUE = "agent/statistiques";
-    static final String DATE_INVALIDE = "Date invalide.";
+    public static final String DATE_INVALIDE = "Date invalide.";
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final DateTimeFormatter FORMAT_MOIS = DateTimeFormatter.ofPattern("MMM yyyy", Locale.FRENCH);
@@ -86,7 +86,7 @@ public class StatistiquesServlet extends BaseServlet {
      * Données des cinq graphiques. Chacun a ses {@code labels} (déjà en français) et ses
      * {@code valeurs}, dans le même ordre.
      */
-    static Map<String, Object> donneesGraphiques(TableauAgent tableau) {
+    public static Map<String, Object> donneesGraphiques(TableauAgent tableau) {
         Map<String, Object> donnees = new LinkedHashMap<>();
         donnees.put("contratsParStatut", depuis(tableau.contratsParStatut(), StatistiquesServlet::libelleContrat));
         donnees.put("contratsParMois", parMois(tableau.contratsParMois()));
@@ -102,7 +102,7 @@ public class StatistiquesServlet extends BaseServlet {
      * une balise fermante ne peut donc pas sortir du script, et {@code JSON.parse} rend le texte
      * d'origine.
      */
-    static String json(Object donnees) {
+    public static String json(Object donnees) {
         try {
             return JSON.writeValueAsString(donnees).replace("<", "\\u003c");
         } catch (JsonProcessingException e) {
@@ -140,7 +140,8 @@ public class StatistiquesServlet extends BaseServlet {
         return serie(labels, nombres);
     }
 
-    private static Map<String, Object> parMois(List<PointMensuel> points) {
+    /** Série d'une courbe mensuelle : les mois en français (« janv. 2026 ») et leurs valeurs. */
+    public static Map<String, Object> parMois(List<PointMensuel> points) {
         List<String> labels = new ArrayList<>();
         List<Number> nombres = new ArrayList<>();
         for (PointMensuel point : points) {

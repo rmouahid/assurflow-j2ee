@@ -3,13 +3,28 @@ package com.assurflow.controller.admin;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
+import com.assurflow.ai.LlmIndisponibleException;
+import com.assurflow.ai.SyntheseService;
+import com.assurflow.controller.BaseServlet;
 import com.assurflow.dao.dto.PointMensuel;
 import com.assurflow.model.StatutContrat;
 import com.assurflow.model.StatutSinistre;
 import com.assurflow.model.TypeSinistre;
+import com.assurflow.service.StatistiqueService;
 import com.assurflow.service.dto.TableauAdmin;
 import com.assurflow.service.dto.TableauAgent;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -52,5 +67,57 @@ class StatistiquesAdminServletTest {
         Map<String, Object> revenus = (Map<String, Object>) donnees.get("revenusParMois");
         assertEquals(List.of("janv. 2026", "févr. 2026"), revenus.get("labels"));
         assertEquals(List.of(new BigDecimal("300.00"), BigDecimal.ZERO), revenus.get("valeurs"));
+    }
+
+    private final StatistiqueService statistiqueService = mock(StatistiqueService.class);
+    private final SyntheseService syntheseService = mock(SyntheseService.class);
+    private final StatistiquesAdminServlet servlet = new StatistiquesAdminServlet(statistiqueService, syntheseService);
+    private final HttpServletRequest req = mock(HttpServletRequest.class);
+    private final HttpServletResponse resp = mock(HttpServletResponse.class);
+    private final HttpSession session = mock(HttpSession.class);
+
+    private void posterAnalyse(String du, String au) {
+        when(req.getServletPath()).thenReturn("/admin/statistiques/analyse");
+        when(req.getContextPath()).thenReturn("");
+        when(req.getSession()).thenReturn(session);
+        when(req.getParameter("du")).thenReturn(du);
+        when(req.getParameter("au")).thenReturn(au);
+    }
+
+    @Test
+    void analyserGardeLaSyntheseDeLaPeriodePuisRevientSurLaPage() throws Exception {
+        posterAnalyse("2026-01-01", "2026-02-28");
+        TableauAdmin tableau = tableau();
+        when(statistiqueService.tableauAdmin(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 28))).thenReturn(tableau);
+        when(syntheseService.analyser(tableau)).thenReturn("Synthèse.");
+
+        servlet.doPost(req, resp);
+
+        verify(session).setAttribute(StatistiquesAdminServlet.SYNTHESE, new StatistiquesAdminServlet.Synthese(
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 28), "Synthèse."));
+        verify(resp).sendRedirect("/admin/statistiques?du=2026-01-01&au=2026-02-28#synthese-ia");
+    }
+
+    @Test
+    void sansCleLAnalyseDonneUnMessage() throws Exception {
+        posterAnalyse("2026-01-01", "2026-02-28");
+        when(syntheseService.analyser(any())).thenThrow(new LlmIndisponibleException("L'assistant n'est pas configuré."));
+
+        servlet.doPost(req, resp);
+
+        verify(session).setAttribute(eq(BaseServlet.FLASH),
+                argThat(flash -> flash.toString().contains("L'assistant n'est pas configuré.")));
+        verify(session, never()).setAttribute(eq(StatistiquesAdminServlet.SYNTHESE), any());
+        verify(resp).sendRedirect("/admin/statistiques?du=2026-01-01&au=2026-02-28");
+    }
+
+    @Test
+    void periodeIllisibleNAppellePasLeModele() throws Exception {
+        posterAnalyse("pas-une-date", "2026-02-28");
+
+        servlet.doPost(req, resp);
+
+        verifyNoInteractions(syntheseService, statistiqueService);
+        verify(resp).sendRedirect("/admin/statistiques");
     }
 }

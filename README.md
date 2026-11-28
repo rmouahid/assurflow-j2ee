@@ -245,6 +245,18 @@ la base est injoignable. Vérifier que PostgreSQL est démarré, que l'utilisate
 créés (voir [Base de données](#base-de-données)) et que `DB_URL`, `DB_USER` et `DB_PASSWORD`
 correspondent à ces valeurs. Corriger, puis redémarrer Tomcat.
 
+### Avertissement `buildx` pendant `docker compose up --build`
+
+Avec Docker Engine installé depuis les paquets d'une distribution Linux, le build peut afficher
+
+```text
+Docker Compose is configured to build using Bake, but buildx isn't installed
+```
+
+Ce n'est pas une erreur : Compose utilise alors le builder classique et l'application se construit
+normalement. Pour faire disparaître le message, installer le plugin `docker-buildx` (paquet
+`docker-buildx` ou `docker-buildx-plugin` selon la distribution).
+
 ### Le port 8080 est déjà utilisé
 
 Tomcat (ou Docker) ne démarre pas et les logs contiennent

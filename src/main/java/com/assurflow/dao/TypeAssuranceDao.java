@@ -1,7 +1,9 @@
 package com.assurflow.dao;
 
 import com.assurflow.model.TypeAssurance;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -46,5 +48,26 @@ public class TypeAssuranceDao extends HibernateGenericDao<TypeAssurance> {
                 .setParameter("id", id)
                 .getResultStream()
                 .findFirst();
+    }
+
+    /** Renvoie tous les types, actifs ou non, avec leurs garanties disponibles chargées, triés par nom. */
+    public List<TypeAssurance> findAllAvecGaranties() {
+        return em().createQuery(
+                        "SELECT DISTINCT t FROM TypeAssurance t LEFT JOIN FETCH t.garantiesDisponibles"
+                                + " ORDER BY t.nom",
+                        TypeAssurance.class)
+                .getResultList();
+    }
+
+    /** Renvoie le nombre de contrats de chaque type, par identifiant de type ; un type sans contrat est absent. */
+    public Map<Long, Long> compterContrats() {
+        Map<Long, Long> nombres = new HashMap<>();
+        for (Object[] ligne : em().createQuery(
+                        "SELECT c.typeAssurance.id, COUNT(c) FROM Contrat c GROUP BY c.typeAssurance.id",
+                        Object[].class)
+                .getResultList()) {
+            nombres.put((Long) ligne[0], (Long) ligne[1]);
+        }
+        return nombres;
     }
 }

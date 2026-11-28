@@ -1,10 +1,12 @@
 package com.assurflow.service;
 
+import com.assurflow.dao.CommentaireSinistreDao;
 import com.assurflow.dao.ContratDao;
 import com.assurflow.dao.HistoriqueStatutSinistreDao;
 import com.assurflow.dao.PieceJustificativeDao;
 import com.assurflow.dao.SinistreDao;
 import com.assurflow.dao.UtilisateurDao;
+import com.assurflow.model.CommentaireSinistre;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.Garantie;
 import com.assurflow.model.HistoriqueStatutSinistre;
@@ -53,6 +55,9 @@ public class SinistreService {
     static final String MOTIF_TROP_LONG = "Le motif ne doit pas dépasser 500 caractères.";
     static final String MONTANT_INVALIDE = "Le montant de l'indemnisation doit être positif.";
     static final int MOTIF_MAX = 500;
+    static final String COMMENTAIRE_VIDE = "Le commentaire ne peut pas être vide.";
+    static final String COMMENTAIRE_TROP_LONG = "Le commentaire ne doit pas dépasser 2000 caractères.";
+    static final int COMMENTAIRE_MAX = 2000;
 
     /**
      * Transitions de statut autorisées (conception 7.4, tableau des transitions) ;
@@ -111,6 +116,7 @@ public class SinistreService {
     private final HistoriqueStatutSinistreDao historiqueDao;
     private final UtilisateurDao utilisateurDao;
     private final PieceJustificativeDao pieceDao;
+    private final CommentaireSinistreDao commentaireDao;
     private final Path dossierDepot;
 
     public SinistreService() {
@@ -126,12 +132,20 @@ public class SinistreService {
 
     SinistreService(SinistreDao sinistreDao, ContratDao contratDao, HistoriqueStatutSinistreDao historiqueDao,
                     UtilisateurDao utilisateurDao, PieceJustificativeDao pieceDao, Path dossierDepot) {
+        this(sinistreDao, contratDao, historiqueDao, utilisateurDao, pieceDao, dossierDepot,
+                new CommentaireSinistreDao());
+    }
+
+    SinistreService(SinistreDao sinistreDao, ContratDao contratDao, HistoriqueStatutSinistreDao historiqueDao,
+                    UtilisateurDao utilisateurDao, PieceJustificativeDao pieceDao, Path dossierDepot,
+                    CommentaireSinistreDao commentaireDao) {
         this.sinistreDao = sinistreDao;
         this.contratDao = contratDao;
         this.historiqueDao = historiqueDao;
         this.utilisateurDao = utilisateurDao;
         this.pieceDao = pieceDao;
         this.dossierDepot = dossierDepot.toAbsolutePath().normalize();
+        this.commentaireDao = commentaireDao;
     }
 
     /**
@@ -268,6 +282,33 @@ public class SinistreService {
             Utilisateur agent = agent(agentId);
             sinistre.setMontantIndemnisation(montant);
             return passerA(sinistre, StatutSinistre.INDEMNISE, agent, euros(montant));
+        });
+    }
+
+    /**
+     * Ajoute un commentaire de l'agent {@code auteurId} sur le sinistre {@code id}, quel que soit
+     * son statut. Un commentaire {@code visibleClient} apparaît sur la page du client ; sinon il
+     * reste interne aux agents. Le texte est enregistré sans les espaces autour.
+     *
+     * @throws RegleMetierException texte vide ou de plus de 2000 caractères, sinistre ou agent introuvable
+     */
+    public CommentaireSinistre commenter(Long id, Long auteurId, String contenu, boolean visibleClient) {
+        String texte = contenu == null ? "" : contenu.trim();
+        if (texte.isEmpty()) {
+            throw new RegleMetierException(COMMENTAIRE_VIDE);
+        }
+        if (texte.length() > COMMENTAIRE_MAX) {
+            throw new RegleMetierException(COMMENTAIRE_TROP_LONG);
+        }
+        return Tx.call(em -> {
+            CommentaireSinistre commentaire = new CommentaireSinistre();
+            commentaire.setSinistre(charger(id));
+            commentaire.setAuteur(agent(auteurId));
+            commentaire.setContenu(texte);
+            commentaire.setVisibleClient(visibleClient);
+            commentaire.setDateCreation(LocalDateTime.now());
+            commentaireDao.save(commentaire);
+            return commentaire;
         });
     }
 

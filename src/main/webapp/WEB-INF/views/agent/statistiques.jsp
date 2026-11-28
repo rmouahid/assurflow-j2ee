@@ -41,7 +41,7 @@ Sans JavaScript, les chiffres clés restent lisibles : ils sont écrits en HTML.
     <div class="col">
         <div class="card h-100">
             <div class="card-body">
-                <p class="text-body-secondary small mb-1">Clients</p>
+                <p class="text-body-secondary small mb-1">Clients, à ce jour</p>
                 <p class="h3 mb-0">${tableau.clientsTotal}</p>
             </div>
         </div>
@@ -57,7 +57,7 @@ Sans JavaScript, les chiffres clés restent lisibles : ils sont écrits en HTML.
     <div class="col">
         <div class="card h-100">
             <div class="card-body">
-                <p class="text-body-secondary small mb-1">Contrats actifs</p>
+                <p class="text-body-secondary small mb-1">Contrats actifs, à ce jour</p>
                 <p class="h3 mb-0">${tableau.contratsActifs}</p>
             </div>
         </div>

@@ -1,6 +1,7 @@
 package com.assurflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
@@ -10,10 +11,12 @@ import static org.mockito.Mockito.when;
 import com.assurflow.dao.StatistiqueDao;
 import com.assurflow.model.StatutContrat;
 import com.assurflow.model.StatutSinistre;
+import com.assurflow.service.dto.TableauAdmin;
 import com.assurflow.service.dto.TableauAgent;
 import java.beans.IntrospectionException;
 import java.beans.Introspector;
 import java.beans.PropertyDescriptor;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -93,5 +96,47 @@ class StatistiqueServiceTest {
         assertEquals(Set.of("du", "au", "clientsTotal", "nouveauxClients", "contratsActifs", "sinistresEnCours",
                 "contratsParStatut", "contratsParMois", "sinistresParStatut", "sinistresParType", "clientsParType"),
                 proprietes);
+    }
+
+    @Test
+    void leTableauAdminReprendLActiviteEtLesIndicateursFinanciers() {
+        when(dao.contratsParStatut()).thenReturn(new EnumMap<>(StatutContrat.class));
+        when(dao.sinistresParStatut(DU, AU)).thenReturn(new EnumMap<>(StatutSinistre.class));
+        when(dao.clientsTotal()).thenReturn(40L);
+        when(dao.chiffreAffaires(DU, AU)).thenReturn(new BigDecimal("1050.00"));
+        when(dao.indemnisationsVersees(DU, AU)).thenReturn(new BigDecimal("950.00"));
+        when(dao.tauxRefus(DU, AU)).thenReturn(new BigDecimal("0.2500"));
+        when(dao.delaiMoyenTraitementJours(DU, AU)).thenReturn(2.375);
+
+        TableauAdmin tableau = service.tableauAdmin(DU, AU);
+
+        assertEquals(40L, tableau.activite().clientsTotal());
+        assertEquals(new BigDecimal("1050.00"), tableau.chiffreAffaires());
+        assertEquals(new BigDecimal("950.00"), tableau.indemnisationsVersees());
+        assertEquals(new BigDecimal("0.2500"), tableau.tauxRefus());
+        assertEquals(2.375, tableau.delaiMoyenTraitementJours(), 0.0001);
+        // rien à diviser : le DAO renvoie null, la page affichera « — »
+        assertNull(tableau.tauxRenouvellement());
+    }
+
+    @Test
+    void leTableauAdminRefuseUnePeriodeInversee() {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class, () -> service.tableauAdmin(AU, DU));
+
+        assertEquals("La date de début doit précéder la date de fin.", erreur.getMessage());
+        verifyNoInteractions(dao);
+    }
+
+    @Test
+    void leTableauAdminEstLisibleEnEl() throws IntrospectionException {
+        Set<String> proprietes = Arrays.stream(Introspector.getBeanInfo(TableauAdmin.class, Object.class)
+                        .getPropertyDescriptors())
+                .filter(p -> p.getReadMethod() != null)
+                .map(PropertyDescriptor::getName)
+                .collect(Collectors.toSet());
+
+        assertEquals(Set.of("activite", "chiffreAffaires", "primesContratsActifs", "indemnisationsVersees",
+                "revenusParMois", "tauxSinistralite", "tauxRefus", "tauxRenouvellement", "tauxEcheancesEnRetard",
+                "delaiMoyenTraitementJours"), proprietes);
     }
 }

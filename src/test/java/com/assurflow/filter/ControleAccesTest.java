@@ -27,7 +27,9 @@ class ControleAccesTest {
             "CLIENT, /agent/contrats/3, false",
             "ADMIN,  /agent/contrats/3, true",
             "ADMIN,  /admin/utilisateurs, true",
-            "AGENT,  /admin/utilisateurs, false"
+            "AGENT,  /admin/utilisateurs, false",
+            "AGENT,  /admin/statistiques, false",
+            "ADMIN,  /admin/statistiques, true"
     })
     void chaqueRoleNAccedeQuASonEspace(Role role, String chemin, boolean attendu) {
         assertEquals(attendu, ControleAcces.autorise(chemin, role));

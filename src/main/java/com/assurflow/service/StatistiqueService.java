@@ -3,6 +3,7 @@ package com.assurflow.service;
 import com.assurflow.dao.StatistiqueDao;
 import com.assurflow.model.StatutContrat;
 import com.assurflow.model.StatutSinistre;
+import com.assurflow.service.dto.TableauAdmin;
 import com.assurflow.service.dto.TableauAgent;
 import java.time.LocalDate;
 import java.util.Map;
@@ -59,5 +60,26 @@ public class StatistiqueService {
                 sinistres,
                 statistiqueDao.sinistresParType(du, au),
                 statistiqueDao.clientsParType());
+    }
+
+    /**
+     * Statistiques globales de l'administrateur sur la période {@code [du, au]} : le tableau de
+     * l'agent ({@link #tableauAgent}, qui vérifie la période) et les indicateurs financiers et de
+     * performance de {@link StatistiqueDao}.
+     *
+     * @throws RegleMetierException si une des deux dates manque ou si {@code au} est avant {@code du}
+     */
+    public TableauAdmin tableauAdmin(LocalDate du, LocalDate au) {
+        TableauAgent activite = tableauAgent(du, au);
+        return new TableauAdmin(activite,
+                statistiqueDao.chiffreAffaires(du, au),
+                statistiqueDao.primesContratsActifs(),
+                statistiqueDao.indemnisationsVersees(du, au),
+                statistiqueDao.revenusParMois(du, au),
+                statistiqueDao.tauxSinistralite(du, au),
+                statistiqueDao.tauxRefus(du, au),
+                statistiqueDao.tauxRenouvellement(du, au),
+                statistiqueDao.tauxEcheancesEnRetard(),
+                statistiqueDao.delaiMoyenTraitementJours(du, au));
     }
 }

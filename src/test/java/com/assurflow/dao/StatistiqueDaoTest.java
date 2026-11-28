@@ -2,6 +2,7 @@ package com.assurflow.dao;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -16,6 +17,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -152,5 +154,81 @@ class StatistiqueDaoTest {
                 assertFalse(sql.contains("'"), champ.getName() + " contient une valeur littérale : " + sql);
             }
         }
+    }
+
+    // ---- indicateurs financiers et de performance ----
+
+    @Test
+    void unTauxSansDenominateurEstNull() {
+        assertNull(StatistiqueDao.taux(0, 0));
+        assertNull(StatistiqueDao.taux(3, 0));
+        assertNull(StatistiqueDao.taux(BigDecimal.TEN, BigDecimal.ZERO));
+        assertNull(StatistiqueDao.taux(BigDecimal.TEN, null));
+    }
+
+    @Test
+    void unTauxEstArrondiAQuatreDecimales() {
+        assertEquals(new BigDecimal("0.3333"), StatistiqueDao.taux(1, 3));
+        assertEquals(new BigDecimal("0.0000"), StatistiqueDao.taux(0, 7));
+        assertEquals(new BigDecimal("1.0000"), StatistiqueDao.taux(5, 5));
+    }
+
+    @Test
+    void lesBornesDuChiffreDAffairesSontDesJoursInclus() throws SQLException {
+        when(rs.next()).thenReturn(true);
+        when(rs.getBigDecimal(1)).thenReturn(new BigDecimal("1050.00"));
+
+        assertEquals(new BigDecimal("1050.00"), dao.chiffreAffaires(DU, AU));
+        verify(ps).setObject(1, "PAYE");
+        verify(ps).setObject(2, Date.valueOf(DU));
+        verify(ps).setObject(3, Date.valueOf(AU));
+    }
+
+    @Test
+    void sansPrimeEncaisseeLaSinistraliteEstNulle() throws SQLException {
+        when(rs.next()).thenReturn(true);
+        when(rs.getBigDecimal(1)).thenReturn(BigDecimal.ZERO);
+
+        assertEquals(BigDecimal.ZERO, dao.chiffreAffaires(DU, AU));
+        assertNull(dao.tauxSinistralite(DU, AU));
+    }
+
+    @Test
+    void sansSinistreDecideLeTauxDeRefusEstNull() throws SQLException {
+        when(rs.next()).thenReturn(true);
+        when(rs.getLong(1)).thenReturn(0L);
+        when(rs.getLong(2)).thenReturn(0L);
+
+        assertNull(dao.tauxRefus(DU, AU));
+        verify(ps).setObject(1, "REFUSE");
+        verify(ps).setObject(4, "ACCEPTE");
+    }
+
+    @Test
+    void sansSinistreDecideLeDelaiMoyenEstNull() throws SQLException {
+        when(rs.next()).thenReturn(true);
+        when(rs.getDouble(1)).thenReturn(0.0);
+        when(rs.wasNull()).thenReturn(true);
+
+        assertNull(dao.delaiMoyenTraitementJours(DU, AU));
+    }
+
+    @Test
+    void lesEcheancesEnRetardSontCompareesAAujourdhui() throws SQLException {
+        LocalDate aujourdhui = LocalDate.of(2026, 11, 23);
+        when(rs.next()).thenReturn(true);
+        when(rs.getLong(1)).thenReturn(1L);
+        when(rs.getLong(2)).thenReturn(4L);
+
+        assertEquals(new BigDecimal("0.2500"), dao.tauxEcheancesEnRetard(aujourdhui));
+        verify(ps).setObject(1, Date.valueOf(aujourdhui));
+        verify(ps).setObject(2, "EN_ATTENTE");
+    }
+
+    @Test
+    void lesIndicateursFinanciersRefusentUnePeriodeInvalide() {
+        assertThrows(IllegalArgumentException.class, () -> dao.chiffreAffaires(AU, DU));
+        assertThrows(IllegalArgumentException.class, () -> dao.tauxRenouvellement(null, AU));
+        assertThrows(IllegalArgumentException.class, () -> dao.revenusParMois(DU, null));
     }
 }

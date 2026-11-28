@@ -3,10 +3,12 @@ package com.assurflow.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.assurflow.dao.PaiementDao;
@@ -22,12 +24,14 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class PaiementServiceTest {
 
@@ -35,7 +39,7 @@ class PaiementServiceTest {
 
     private final PaiementDao paiementDao = mock(PaiementDao.class);
     private final PaiementService service = new PaiementService(paiementDao);
-    /** Échéances déjà enregistrées pour le contrat 7, renvoyées par {@code findByContrat}. */
+    /** Échéances déjà enregistrées pour le contrat 7. */
     private final List<Paiement> existantes = new ArrayList<>();
 
     @BeforeEach
@@ -48,6 +52,7 @@ class PaiementServiceTest {
         when(paiementDao.nextReference()).thenAnswer(appel -> "PAY-2026-%06d".formatted(compteur.incrementAndGet()));
         when(paiementDao.save(any())).thenAnswer(appel -> appel.getArgument(0));
         when(paiementDao.findByContrat(7L)).thenReturn(existantes);
+        when(paiementDao.findByContratPourModification(7L)).thenReturn(existantes);
     }
 
     @AfterEach
@@ -276,6 +281,7 @@ class PaiementServiceTest {
         existantes.addAll(List.of(payee1, payee2, enAttente));
 
         List<Paiement> recreees = service.regenererEcheances(c, DEBUT.plusMonths(1).plusDays(10));
+        verify(paiementDao).findByContratPourModification(7L);
 
         verify(paiementDao).delete(enAttente);
         verify(paiementDao, never()).delete(payee1);
@@ -314,6 +320,7 @@ class PaiementServiceTest {
         existantes.addAll(List.of(payee, enAttente1, enAttente2));
 
         service.annulerEcheancesEnAttente(contrat("1000.00", FrequencePaiement.TRIMESTRIELLE, DEBUT));
+        verify(paiementDao).findByContratPourModification(7L);
 
         assertEquals(StatutPaiement.PAYE, payee.getStatut());
         assertEquals(StatutPaiement.ANNULE, enAttente1.getStatut());
@@ -324,5 +331,63 @@ class PaiementServiceTest {
     void repartirMetLeResteSurLaDerniere() {
         assertEquals(List.of(new BigDecimal("0.33"), new BigDecimal("0.33"), new BigDecimal("0.34")),
                 PaiementService.repartir(new BigDecimal("1.00"), 3));
+    }
+
+    @Test
+    void enregistrerRenseigneLeReglementDUneEcheanceEnAttente() {
+        Paiement paiement = echeance("83.33", StatutPaiement.EN_ATTENTE, DEBUT);
+        when(paiementDao.findPourEnregistrement(3L)).thenReturn(Optional.of(paiement));
+        LocalDate datePaiement = LocalDate.now().minusDays(1);
+
+        service.enregistrer(3L, datePaiement, ModePaiement.VIREMENT);
+
+        assertEquals(StatutPaiement.PAYE, paiement.getStatut());
+        assertEquals(datePaiement, paiement.getDatePaiement());
+        assertEquals(ModePaiement.VIREMENT, paiement.getModePaiement());
+        assertEquals(new BigDecimal("83.33"), paiement.getMontant());
+        assertEquals(DEBUT, paiement.getDateEcheance());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StatutPaiement.class, names = {"PAYE", "ANNULE"})
+    void enregistrerRefuseUneEcheanceDejaPayeeOuAnnulee(StatutPaiement statut) {
+        Paiement paiement = echeance("83.33", statut, DEBUT);
+        LocalDate dateInitiale = paiement.getDatePaiement();
+        ModePaiement modeInitial = paiement.getModePaiement();
+        when(paiementDao.findPourEnregistrement(3L)).thenReturn(Optional.of(paiement));
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.enregistrer(3L, LocalDate.now(), ModePaiement.CHEQUE));
+
+        assertEquals("Cette échéance n'est pas en attente.", erreur.getMessage());
+        assertEquals(statut, paiement.getStatut());
+        assertEquals(dateInitiale, paiement.getDatePaiement());
+        assertEquals(modeInitial, paiement.getModePaiement());
+    }
+
+    @Test
+    void enregistrerRefuseUneDateFuture() {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.enregistrer(3L, LocalDate.now().plusDays(1), ModePaiement.CARTE));
+
+        assertEquals("La date de paiement ne peut pas être dans le futur.", erreur.getMessage());
+        verifyNoInteractions(paiementDao);
+    }
+
+    @Test
+    void enregistrerExigeUneDateEtUnMode() {
+        assertThrows(RegleMetierException.class, () -> service.enregistrer(3L, null, ModePaiement.CARTE));
+        assertThrows(RegleMetierException.class, () -> service.enregistrer(3L, LocalDate.now(), null));
+        verifyNoInteractions(paiementDao);
+    }
+
+    @Test
+    void enregistrerRefuseUneEcheanceIntrouvable() {
+        when(paiementDao.findPourEnregistrement(99L)).thenReturn(Optional.empty());
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.enregistrer(99L, LocalDate.now(), ModePaiement.CARTE));
+
+        assertEquals("Échéance introuvable.", erreur.getMessage());
     }
 }

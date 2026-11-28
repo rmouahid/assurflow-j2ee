@@ -2,11 +2,14 @@ package com.assurflow.dao;
 
 import com.assurflow.dao.dto.PointMensuel;
 import com.assurflow.model.StatutContrat;
+import com.assurflow.model.StatutPaiement;
 import com.assurflow.model.StatutSinistre;
 import com.assurflow.model.TypeSinistre;
 import com.assurflow.util.JpaUtil;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Connection;
+import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -34,6 +37,9 @@ import org.hibernate.Session;
  *
  * <p><strong>Périodes</strong> : {@code du} et {@code au} sont inclus tous les deux. Pour une
  * colonne horodatée, la période couvre de {@code du} à 00:00 jusqu'à {@code au} à 23:59:59.
+ *
+ * <p><strong>Taux</strong> : rendus avec 4 décimales, entre 0 et 1 (sauf la sinistralité, voir
+ * {@link #tauxSinistralite}), ou {@code null} quand le dénominateur est nul ; la vue affiche alors « — ».
  */
 public class StatistiqueDao {
 
@@ -77,6 +83,39 @@ public class StatistiqueDao {
 
     static final String SINISTRES_PAR_TYPE = "SELECT type_sinistre, COUNT(*) FROM sinistre"
             + " WHERE date_declaration >= ? AND date_declaration < ? GROUP BY type_sinistre";
+
+    /** Nombre de décimales des taux renvoyés (0,1234 soit 12,34 %). */
+    static final int DECIMALES_TAUX = 4;
+
+    static final String CHIFFRE_AFFAIRES = "SELECT COALESCE(SUM(montant), 0) FROM paiement"
+            + " WHERE statut = ? AND date_paiement >= ? AND date_paiement <= ?";
+
+    static final String REVENUS_PAR_MOIS = "SELECT CAST(EXTRACT(YEAR FROM date_paiement) AS INTEGER),"
+            + " CAST(EXTRACT(MONTH FROM date_paiement) AS INTEGER), SUM(montant) FROM paiement"
+            + " WHERE statut = ? AND date_paiement >= ? AND date_paiement <= ? GROUP BY 1, 2";
+
+    static final String PRIMES_CONTRATS_ACTIFS = "SELECT COALESCE(SUM(prime), 0) FROM contrat WHERE statut = ?";
+
+    // la date d'indemnisation est celle de l'historique, ou la date de décision s'il n'y a pas d'historique
+    static final String INDEMNISATIONS_VERSEES = "SELECT COALESCE(SUM(s.montant_indemnisation), 0) FROM sinistre s"
+            + " LEFT JOIN (SELECT sinistre_id, MAX(date_changement) AS date_indemnisation"
+            + " FROM historique_statut_sinistre WHERE nouveau_statut = ? GROUP BY sinistre_id) h"
+            + " ON h.sinistre_id = s.id"
+            + " WHERE s.statut = ? AND COALESCE(h.date_indemnisation, s.date_decision) >= ?"
+            + " AND COALESCE(h.date_indemnisation, s.date_decision) < ?";
+
+    static final String DELAI_MOYEN_TRAITEMENT = "SELECT AVG(EXTRACT(EPOCH FROM (date_decision - date_declaration)))"
+            + " / 86400 FROM sinistre WHERE date_decision >= ? AND date_decision < ?";
+
+    static final String REFUSES_ET_DECIDES = "SELECT COALESCE(SUM(CASE WHEN statut = ? THEN 1 ELSE 0 END), 0),"
+            + " COUNT(*) FROM sinistre WHERE date_decision >= ? AND date_decision < ? AND statut IN (?, ?, ?)";
+
+    static final String RENOUVELES_ET_ECHUS = "SELECT COUNT(r.id), COUNT(*) FROM contrat c"
+            + " LEFT JOIN contrat r ON r.contrat_origine_id = c.id"
+            + " WHERE c.date_fin >= ? AND c.date_fin <= ? AND c.statut NOT IN (?, ?)";
+
+    static final String ECHEANCES_EN_RETARD = "SELECT COALESCE(SUM(CASE WHEN date_echeance < ? THEN 1 ELSE 0 END), 0),"
+            + " COUNT(*) FROM paiement WHERE statut = ?";
 
     private final Connexion connexion;
 
@@ -158,6 +197,111 @@ public class StatistiqueDao {
         return connexion.avec(c -> parEnum(c, SINISTRES_PAR_TYPE, TypeSinistre.class, debut(du), finExclue(au)));
     }
 
+    // ---- indicateurs financiers et de performance (réservés à l'administrateur) ----
+
+    /** Chiffre d'affaires : total des paiements {@code PAYE} dont la date de paiement est dans {@code [du, au]}. */
+    public BigDecimal chiffreAffaires(LocalDate du, LocalDate au) {
+        verifierPeriode(du, au);
+        return connexion.avec(c -> montant(c, CHIFFRE_AFFAIRES, StatutPaiement.PAYE.name(), jour(du), jour(au)));
+    }
+
+    /**
+     * Paiements encaissés chaque mois de la période {@code [du, au]}, dans l'ordre chronologique.
+     * Chaque mois est présent, avec 0 s'il n'y a eu aucun paiement.
+     */
+    public List<PointMensuel> revenusParMois(LocalDate du, LocalDate au) {
+        verifierPeriode(du, au);
+        Map<YearMonth, BigDecimal> valeurs = connexion.avec(c -> {
+            Map<YearMonth, BigDecimal> parMois = new HashMap<>();
+            try (PreparedStatement ps = preparer(c, REVENUS_PAR_MOIS, StatutPaiement.PAYE.name(), jour(du), jour(au));
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    parMois.put(YearMonth.of(rs.getInt(1), rs.getInt(2)), rs.getBigDecimal(3));
+                }
+            }
+            return parMois;
+        });
+        return completerMois(du, au, valeurs);
+    }
+
+    /** Somme des primes annuelles des contrats actuellement {@code ACTIF}. */
+    public BigDecimal primesContratsActifs() {
+        return connexion.avec(c -> montant(c, PRIMES_CONTRATS_ACTIFS, StatutContrat.ACTIF.name()));
+    }
+
+    /**
+     * Total des indemnisations des sinistres indemnisés dans la période {@code [du, au]}. La date
+     * retenue est celle du passage à {@code INDEMNISE} dans l'historique ; pour un sinistre sans
+     * historique (données importées), c'est sa date de décision.
+     */
+    public BigDecimal indemnisationsVersees(LocalDate du, LocalDate au) {
+        verifierPeriode(du, au);
+        String indemnise = StatutSinistre.INDEMNISE.name();
+        return connexion.avec(c -> montant(c, INDEMNISATIONS_VERSEES, indemnise, indemnise, debut(du), finExclue(au)));
+    }
+
+    /**
+     * Taux de sinistralité de la période : indemnisations versées / primes encaissées
+     * ({@link #chiffreAffaires}) ; {@code null} si aucune prime n'a été encaissée. C'est le seul
+     * taux qui peut dépasser 1 : quand l'assureur a versé plus qu'il n'a encaissé.
+     */
+    public BigDecimal tauxSinistralite(LocalDate du, LocalDate au) {
+        return taux(indemnisationsVersees(du, au), chiffreAffaires(du, au));
+    }
+
+    /**
+     * Délai moyen en jours entre la déclaration et la décision (acceptation ou refus), pour
+     * les sinistres décidés dans la période ; {@code null} si aucun ne l'a été.
+     */
+    public Double delaiMoyenTraitementJours(LocalDate du, LocalDate au) {
+        verifierPeriode(du, au);
+        return connexion.avec(c -> {
+            try (PreparedStatement ps = preparer(c, DELAI_MOYEN_TRAITEMENT, debut(du), finExclue(au));
+                 ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                double jours = rs.getDouble(1);
+                return rs.wasNull() ? null : jours;
+            }
+        });
+    }
+
+    /**
+     * Part des sinistres refusés parmi ceux décidés dans la période (acceptés, refusés ou
+     * déjà indemnisés, selon leur date de décision) ; {@code null} si aucun n'a été décidé.
+     */
+    public BigDecimal tauxRefus(LocalDate du, LocalDate au) {
+        verifierPeriode(du, au);
+        return connexion.avec(c -> tauxCompte(c, REFUSES_ET_DECIDES, StatutSinistre.REFUSE.name(),
+                debut(du), finExclue(au),
+                StatutSinistre.ACCEPTE.name(), StatutSinistre.REFUSE.name(), StatutSinistre.INDEMNISE.name()));
+    }
+
+    /**
+     * Part des contrats arrivés à échéance dans la période (date de fin dans {@code [du, au]})
+     * qui ont été renouvelés. Les contrats résiliés ou jamais validés ({@code EN_ATTENTE}) ne
+     * comptent pas ; {@code null} si aucun contrat n'arrive à échéance.
+     */
+    public BigDecimal tauxRenouvellement(LocalDate du, LocalDate au) {
+        verifierPeriode(du, au);
+        return connexion.avec(c -> tauxCompte(c, RENOUVELES_ET_ECHUS, jour(du), jour(au),
+                StatutContrat.EN_ATTENTE.name(), StatutContrat.RESILIE.name()));
+    }
+
+    /**
+     * Part des échéances {@code EN_ATTENTE} dont la date est dépassée ; {@code null} s'il n'y a
+     * aucune échéance en attente.
+     */
+    public BigDecimal tauxEcheancesEnRetard() {
+        return tauxEcheancesEnRetard(LocalDate.now());
+    }
+
+    BigDecimal tauxEcheancesEnRetard(LocalDate aujourdhui) {
+        return connexion.avec(c -> tauxCompte(c, ECHEANCES_EN_RETARD, jour(aujourdhui),
+                StatutPaiement.EN_ATTENTE.name()));
+    }
+
     /**
      * Un point par mois de {@code du} à {@code au} inclus, dans l'ordre ; un mois absent de
      * {@code valeurs} vaut 0. Une période du 1er décembre au 30 novembre donne 12 points.
@@ -230,5 +374,37 @@ public class StatistiqueDao {
             ps.close();
             throw e;
         }
+    }
+
+    /** Un jour, pour les colonnes {@code DATE} (comparées avec des bornes incluses). */
+    static Date jour(LocalDate date) {
+        return Date.valueOf(date);
+    }
+
+    /** Exécute une requête qui renvoie un montant ; 0 si elle ne renvoie rien. */
+    static BigDecimal montant(Connection c, String sql, Object... parametres) throws SQLException {
+        try (PreparedStatement ps = preparer(c, sql, parametres); ResultSet rs = ps.executeQuery()) {
+            BigDecimal valeur = rs.next() ? rs.getBigDecimal(1) : null;
+            return valeur == null ? BigDecimal.ZERO : valeur;
+        }
+    }
+
+    /** Exécute une requête qui renvoie (numérateur, dénominateur) et en fait un taux. */
+    static BigDecimal tauxCompte(Connection c, String sql, Object... parametres) throws SQLException {
+        try (PreparedStatement ps = preparer(c, sql, parametres); ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? taux(rs.getLong(1), rs.getLong(2)) : null;
+        }
+    }
+
+    static BigDecimal taux(long numerateur, long denominateur) {
+        return taux(BigDecimal.valueOf(numerateur), BigDecimal.valueOf(denominateur));
+    }
+
+    /** {@code numerateur / denominateur} à {@value #DECIMALES_TAUX} décimales ; {@code null} si on divise par 0. */
+    static BigDecimal taux(BigDecimal numerateur, BigDecimal denominateur) {
+        if (denominateur == null || denominateur.signum() == 0) {
+            return null;
+        }
+        return numerateur.divide(denominateur, DECIMALES_TAUX, RoundingMode.HALF_UP);
     }
 }

@@ -2,11 +2,16 @@ package com.assurflow.controller.client;
 
 import com.assurflow.controller.BaseServlet;
 import com.assurflow.controller.UtilisateurSession;
+import com.assurflow.dao.CommentaireSinistreDao;
+import com.assurflow.dao.HistoriqueStatutSinistreDao;
 import com.assurflow.dao.PieceRequiseDao;
+import com.assurflow.dao.SinistreDao;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.Garantie;
+import com.assurflow.model.PieceJustificative;
 import com.assurflow.model.PieceRequise;
 import com.assurflow.model.Sinistre;
+import com.assurflow.model.StatutSinistre;
 import com.assurflow.model.TypeSinistre;
 import com.assurflow.service.ContratService;
 import com.assurflow.service.RegleMetierException;
@@ -20,6 +25,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +35,9 @@ import java.util.Optional;
 /**
  * Sinistres du client :
  * <ul>
+ * <li>{@code /client/sinistres} : ses sinistres, du plus récent au plus ancien ;</li>
+ * <li>{@code /client/sinistres/{id}} : le suivi d'un de ses sinistres (chronologie, commentaires
+ * visibles du client, pièces et ajout de pièces) ;</li>
  *     <li>{@code /client/sinistres/nouveau} : déclaration d'un sinistre. Le GET accepte les
  *         valeurs déjà saisies en paramètres ({@code ?contrat=}, {@code ?type=}…) : changer de
  *         contrat recharge ses garanties, changer de type recharge les documents à fournir,
@@ -41,8 +50,17 @@ import java.util.Optional;
 @WebServlet("/client/sinistres/*")
 public class SinistresClientServlet extends BaseServlet {
 
+    private static final String VUE_LISTE = "client/sinistres";
+    private static final String VUE_DETAIL = "client/sinistre";
     private static final String VUE_FORMULAIRE = "client/sinistre-form";
     private static final String NOUVEAU = "nouveau";
+
+    /** Nombre maximum de pièces sur un sinistre (même limite que le dépôt des pièces, #67). */
+    static final int PIECES_MAX = 5;
+
+    /** Formats des dates affichées ; les JSP les utilisent par {@code ${date.format(formatDate)}}. */
+    static final DateTimeFormatter FORMAT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    static final DateTimeFormatter FORMAT_DATE_HEURE = DateTimeFormatter.ofPattern("dd/MM/yyyy 'à' HH:mm");
 
     /** Champs du formulaire, réaffichés tels que saisis. */
     static final List<String> CHAMPS =
@@ -55,16 +73,24 @@ public class SinistresClientServlet extends BaseServlet {
     private final SinistreService sinistreService = new SinistreService();
     private final ContratService contratService = new ContratService();
     private final PieceRequiseDao pieceRequiseDao = new PieceRequiseDao();
+    private final SinistreDao sinistreDao = new SinistreDao();
+    private final HistoriqueStatutSinistreDao historiqueDao = new HistoriqueStatutSinistreDao();
+    private final CommentaireSinistreDao commentaireDao = new CommentaireSinistreDao();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
         Long clientId = clientId(req);
-        if (clientId == null || !estNouveau(req)) {
+        List<String> segments = segments(req);
+        if (clientId == null || segments.size() > 1) {
             notFound(resp);
-            return;
+        } else if (segments.isEmpty()) {
+            afficherListe(req, resp, clientId);
+        } else if (segments.get(0).equals(NOUVEAU)) {
+            afficherFormulaire(req, resp, clientId, valeursSaisies(req), new LinkedHashMap<>());
+        } else {
+            afficherDetail(req, resp, clientId, Params.entier(segments.get(0)));
         }
-        afficherFormulaire(req, resp, clientId, valeursSaisies(req), new LinkedHashMap<>());
     }
 
     @Override
@@ -103,6 +129,44 @@ public class SinistresClientServlet extends BaseServlet {
             }
         }
         afficherFormulaire(req, resp, clientId, valeurs, erreurs);
+    }
+
+    /** {@code /client/sinistres} : tableau des sinistres du client. */
+    private void afficherListe(HttpServletRequest req, HttpServletResponse resp, Long clientId)
+            throws ServletException, IOException {
+        req.setAttribute("sinistres", sinistreDao.findByClientAvecContrat(clientId));
+        req.setAttribute("formatDate", FORMAT_DATE);
+        render(req, resp, VUE_LISTE);
+    }
+
+    /**
+     * {@code /client/sinistres/{id}} : suivi d'un sinistre du client. Le sinistre d'un autre
+     * client, ou un identifiant illisible, donne 404. Seuls les commentaires marqués visibles
+     * du client sont chargés : un commentaire interne d'agent n'arrive jamais jusqu'à la page.
+     */
+    private void afficherDetail(HttpServletRequest req, HttpServletResponse resp, Long clientId, Long sinistreId)
+            throws ServletException, IOException {
+        Optional<Sinistre> trouve = duClient(sinistreDao.findDetail(sinistreId), clientId);
+        if (trouve.isEmpty()) {
+            notFound(resp);
+            return;
+        }
+        Sinistre sinistre = trouve.get();
+        List<PieceJustificative> pieces = sinistre.getPieces().stream()
+                .sorted(Comparator.comparing(PieceJustificative::getDateDepot)
+                        .thenComparing(PieceJustificative::getId))
+                .toList();
+
+        req.setAttribute("sinistre", sinistre);
+        req.setAttribute("historique", historiqueDao.findBySinistre(sinistre.getId()));
+        req.setAttribute("commentaires", commentaireDao.findBySinistre(sinistre.getId(), true));
+        req.setAttribute("pieces", pieces);
+        req.setAttribute("piecesRequises", pieceRequiseDao.findByType(sinistre.getTypeSinistre()));
+        req.setAttribute("ajoutPossible", peutAjouterPieces(sinistre.getStatut(), pieces.size()));
+        req.setAttribute("piecesRestantes", Math.max(0, PIECES_MAX - pieces.size()));
+        req.setAttribute("formatDate", FORMAT_DATE);
+        req.setAttribute("formatDateHeure", FORMAT_DATE_HEURE);
+        render(req, resp, VUE_DETAIL);
     }
 
     /**
@@ -146,7 +210,7 @@ public class SinistresClientServlet extends BaseServlet {
         render(req, resp, VUE_FORMULAIRE);
     }
 
-    /** Seul {@code /client/sinistres/nouveau} est servi par cette tâche. */
+    /** Les POST ne sont acceptés que sur {@code /client/sinistres/nouveau}. */
     private boolean estNouveau(HttpServletRequest req) {
         return segments(req).equals(List.of(NOUVEAU));
     }
@@ -178,5 +242,22 @@ public class SinistresClientServlet extends BaseServlet {
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    /**
+     * Le sinistre trouvé, seulement s'il porte sur un contrat du client {@code clientId} ;
+     * vide sinon, exactement comme s'il n'existait pas.
+     */
+    static Optional<Sinistre> duClient(Optional<Sinistre> sinistre, Long clientId) {
+        if (clientId == null) {
+            return Optional.empty();
+        }
+        return sinistre.filter(s -> clientId.equals(s.getContrat().getClient().getId()));
+    }
+
+    /** Vrai tant que le dossier n'est pas décidé et qu'il reste de la place pour une pièce. */
+    static boolean peutAjouterPieces(StatutSinistre statut, int nbPieces) {
+        return (statut == StatutSinistre.DECLARE || statut == StatutSinistre.EN_ANALYSE)
+                && nbPieces < PIECES_MAX;
     }
 }

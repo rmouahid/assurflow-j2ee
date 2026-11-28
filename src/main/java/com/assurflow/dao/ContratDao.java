@@ -1,8 +1,10 @@
 package com.assurflow.dao;
 
 import com.assurflow.model.Contrat;
+import com.assurflow.model.StatutContrat;
 import com.assurflow.service.dto.ContratFiltre;
 import jakarta.persistence.TypedQuery;
+import java.time.LocalDate;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -99,6 +101,19 @@ public class ContratDao extends HibernateGenericDao<Contrat> {
                 .setParameter("id", id)
                 .getResultStream()
                 .findFirst();
+    }
+
+    /**
+     * Contrats échus à expirer : {@code ACTIF} ou {@code SUSPENDU} dont la date de fin est
+     * passée ({@code dateFin < aujourdhui} ; un contrat qui finit aujourd'hui est encore valable).
+     */
+    public List<Contrat> findEchus(LocalDate aujourdhui) {
+        return em().createQuery(
+                        "SELECT c FROM Contrat c WHERE c.statut IN :statuts AND c.dateFin < :aujourdhui",
+                        Contrat.class)
+                .setParameter("statuts", List.of(StatutContrat.ACTIF, StatutContrat.SUSPENDU))
+                .setParameter("aujourdhui", aujourdhui)
+                .getResultList();
     }
 
     /** Renvoie le contrat qui renouvelle le contrat {@code contratOrigineId}, s'il existe. */

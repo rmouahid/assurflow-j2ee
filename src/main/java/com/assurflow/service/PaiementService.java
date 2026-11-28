@@ -2,6 +2,7 @@ package com.assurflow.service;
 
 import com.assurflow.dao.PaiementDao;
 import com.assurflow.model.Contrat;
+import com.assurflow.model.ModePaiement;
 import com.assurflow.model.Paiement;
 import com.assurflow.model.StatutPaiement;
 import com.assurflow.util.Tx;
@@ -97,7 +98,7 @@ public class PaiementService {
      */
     public List<Paiement> genererEcheances(Contrat c) {
         return Tx.call(em -> {
-            if (!echeancesEnAttente(c).isEmpty()) {
+            if (!echeancesEnAttente(paiementDao.findByContrat(c.getId())).isEmpty()) {
                 return List.of();
             }
             return creerEcheances(c, datesDuContrat(c), c.getPrime());
@@ -118,7 +119,7 @@ public class PaiementService {
 
     List<Paiement> regenererEcheances(Contrat c, LocalDate aujourdhui) {
         return Tx.call(em -> {
-            List<Paiement> paiements = paiementDao.findByContrat(c.getId());
+            List<Paiement> paiements = paiementDao.findByContratPourModification(c.getId());
             BigDecimal dejaPaye = BigDecimal.ZERO;
             for (Paiement p : paiements) {
                 if (p.getStatut() == StatutPaiement.EN_ATTENTE) {
@@ -147,9 +148,25 @@ public class PaiementService {
     /** Passe les échéances {@code EN_ATTENTE} du contrat en {@code ANNULE} (résiliation). */
     public void annulerEcheancesEnAttente(Contrat c) {
         Tx.run(em -> {
-            for (Paiement p : echeancesEnAttente(c)) {
+            List<Paiement> paiements = paiementDao.findByContratPourModification(c.getId());
+            for (Paiement p : echeancesEnAttente(paiements)) {
                 p.setStatut(StatutPaiement.ANNULE);
                 paiementDao.save(p);
+            }
+        });
+    }
+
+    /**
+     * Passe en {@code ANNULE} les échéances {@code EN_ATTENTE} du contrat dont la date est
+     * après {@code date} (fin du contrat, à son expiration) ; les autres ne changent pas.
+     */
+    public void annulerEcheancesApres(Contrat c, LocalDate date) {
+        Tx.run(em -> {
+            for (Paiement p : echeancesEnAttente(paiementDao.findByContratPourModification(c.getId()))) {
+                if (p.getDateEcheance().isAfter(date)) {
+                    p.setStatut(StatutPaiement.ANNULE);
+                    paiementDao.save(p);
+                }
             }
         });
     }
@@ -207,13 +224,34 @@ public class PaiementService {
         return echeances;
     }
 
-    private List<Paiement> echeancesEnAttente(Contrat c) {
-        List<Paiement> enAttente = new ArrayList<>();
-        for (Paiement p : paiementDao.findByContrat(c.getId())) {
-            if (p.getStatut() == StatutPaiement.EN_ATTENTE) {
-                enAttente.add(p);
-            }
+    /** Enregistre la date et le mode d'un règlement sur une échéance en attente. */
+    public void enregistrer(Long paiementId, LocalDate datePaiement, ModePaiement mode) {
+        if (paiementId == null || paiementId <= 0) {
+            throw new RegleMetierException("Échéance introuvable.");
         }
-        return enAttente;
+        if (datePaiement == null) {
+            throw new RegleMetierException("Indiquez une date de paiement valide.");
+        }
+        if (datePaiement.isAfter(LocalDate.now())) {
+            throw new RegleMetierException("La date de paiement ne peut pas être dans le futur.");
+        }
+        if (mode == null) {
+            throw new RegleMetierException("Choisissez un mode de paiement.");
+        }
+
+        Tx.run(em -> {
+            Paiement paiement = paiementDao.findPourEnregistrement(paiementId)
+                    .orElseThrow(() -> new RegleMetierException("Échéance introuvable."));
+            if (paiement.getStatut() != StatutPaiement.EN_ATTENTE) {
+                throw new RegleMetierException("Cette échéance n'est pas en attente.");
+            }
+            paiement.setDatePaiement(datePaiement);
+            paiement.setModePaiement(mode);
+            paiement.setStatut(StatutPaiement.PAYE);
+        });
+    }
+
+    private static List<Paiement> echeancesEnAttente(List<Paiement> paiements) {
+        return paiements.stream().filter(p -> p.getStatut() == StatutPaiement.EN_ATTENTE).toList();
     }
 }

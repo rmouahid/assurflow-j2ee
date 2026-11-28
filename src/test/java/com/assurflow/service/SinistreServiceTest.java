@@ -5,11 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,6 +18,7 @@ import com.assurflow.dao.ContratDao;
 import com.assurflow.dao.HistoriqueStatutSinistreDao;
 import com.assurflow.dao.PieceJustificativeDao;
 import com.assurflow.dao.SinistreDao;
+import com.assurflow.dao.UtilisateurDao;
 import com.assurflow.model.Client;
 import com.assurflow.model.Contrat;
 import com.assurflow.model.Garantie;
@@ -32,6 +34,17 @@ import com.assurflow.service.dto.SinistreDemande;
 import com.assurflow.util.JpaUtil;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -42,14 +55,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
 
 class SinistreServiceTest {
 
@@ -59,6 +64,7 @@ class SinistreServiceTest {
     private final SinistreDao sinistreDao = mock(SinistreDao.class);
     private final ContratDao contratDao = mock(ContratDao.class);
     private final HistoriqueStatutSinistreDao historiqueDao = mock(HistoriqueStatutSinistreDao.class);
+    private final UtilisateurDao utilisateurDao = mock(UtilisateurDao.class);
     private final EntityTransaction tx = mock(EntityTransaction.class);
     private final PieceJustificativeDao pieceDao = mock(PieceJustificativeDao.class);
     @TempDir
@@ -67,9 +73,10 @@ class SinistreServiceTest {
 
     private Utilisateur utilisateurClient;
     private Contrat contrat;
+    private Utilisateur agent;
     private Sinistre sinistre;
 
-    /** Contrat 10 du client 42, actif sur 2026, avec la garantie 5. */
+    /** Contrat 10 du client 42, actif sur 2026, avec la garantie 5 ; agent 8. */
     @BeforeEach
     void preparer() {
         EntityManager em = mock(EntityManager.class);
@@ -94,7 +101,11 @@ class SinistreServiceTest {
         contrat.setGaranties(new HashSet<>(Set.of(garantie)));
         when(contratDao.findDetail(10L)).thenReturn(Optional.of(contrat));
 
-        service = new SinistreService(sinistreDao, contratDao, historiqueDao, pieceDao, depot);
+        agent = new Utilisateur();
+        agent.setId(8L);
+        when(utilisateurDao.findById(8L)).thenReturn(Optional.of(agent));
+
+        service = new SinistreService(sinistreDao, contratDao, historiqueDao, utilisateurDao, pieceDao, depot);
         sinistre = new Sinistre();
         sinistre.setId(7L);
         sinistre.setContrat(contrat);
@@ -225,6 +236,211 @@ class SinistreServiceTest {
     void sansClientAucunContratNEstDeclarable() {
         assertEquals(List.of(), service.contratsDeclarables(null));
         verify(contratDao, never()).findByClient(any());
+    }
+
+    // ---- traitement par l'agent ----
+
+    /** Sinistre 7 au statut donné, sur une garantie à 2000 € de plafond et 150 € de franchise. */
+    private Sinistre sinistre(StatutSinistre statut) {
+        Garantie garantie = new Garantie();
+        garantie.setId(5L);
+        garantie.setPlafond(new BigDecimal("2000.00"));
+        garantie.setFranchise(new BigDecimal("150.00"));
+
+        Sinistre sinistre = new Sinistre();
+        sinistre.setId(7L);
+        sinistre.setStatut(statut);
+        sinistre.setGarantie(garantie);
+        when(sinistreDao.findById(7L)).thenReturn(Optional.of(sinistre));
+        return sinistre;
+    }
+
+    private HistoriqueStatutSinistre ligneEnregistree() {
+        ArgumentCaptor<HistoriqueStatutSinistre> ligne = ArgumentCaptor.forClass(HistoriqueStatutSinistre.class);
+        verify(historiqueDao).save(ligne.capture());
+        return ligne.getValue();
+    }
+
+    @Test
+    void prendreEnChargePasseLeSinistreEnAnalyse() {
+        Sinistre sinistre = sinistre(StatutSinistre.DECLARE);
+
+        service.prendreEnCharge(7L, 8L);
+
+        assertEquals(StatutSinistre.EN_ANALYSE, sinistre.getStatut());
+        assertSame(agent, sinistre.getAgentTraitant());
+        verify(sinistreDao).save(sinistre);
+        verify(tx).commit();
+
+        HistoriqueStatutSinistre ligne = ligneEnregistree();
+        assertSame(sinistre, ligne.getSinistre());
+        assertEquals(StatutSinistre.DECLARE, ligne.getAncienStatut());
+        assertEquals(StatutSinistre.EN_ANALYSE, ligne.getNouveauStatut());
+        assertSame(agent, ligne.getAuteur());
+        assertNotNull(ligne.getDateChangement());
+    }
+
+    @Test
+    void accepterRenseigneLaDateDeDecision() {
+        Sinistre sinistre = sinistre(StatutSinistre.EN_ANALYSE);
+
+        service.accepter(7L, 8L);
+
+        assertEquals(StatutSinistre.ACCEPTE, sinistre.getStatut());
+        assertNotNull(sinistre.getDateDecision());
+        assertNull(sinistre.getMontantIndemnisation());
+        assertEquals(StatutSinistre.ACCEPTE, ligneEnregistree().getNouveauStatut());
+    }
+
+    @Test
+    void refuserEnregistreLeMotifSurLeSinistreEtDansLHistorique() {
+        Sinistre sinistre = sinistre(StatutSinistre.EN_ANALYSE);
+
+        service.refuser(7L, 8L, "  Dommage antérieur à la souscription du contrat.  ");
+
+        assertEquals(StatutSinistre.REFUSE, sinistre.getStatut());
+        assertEquals("Dommage antérieur à la souscription du contrat.", sinistre.getMotifRefus());
+        assertNotNull(sinistre.getDateDecision());
+        assertEquals("Dommage antérieur à la souscription du contrat.", ligneEnregistree().getCommentaire());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void unRefusSansMotifEstImpossible(String motif) {
+        Sinistre sinistre = sinistre(StatutSinistre.EN_ANALYSE);
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.refuser(7L, 8L, motif));
+
+        assertEquals("Le motif du refus est obligatoire.", erreur.getMessage());
+        assertEquals(StatutSinistre.EN_ANALYSE, sinistre.getStatut());
+        verifierRienDEnregistre();
+    }
+
+    @Test
+    void unMotifTropLongEstRefuse() {
+        sinistre(StatutSinistre.EN_ANALYSE);
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.refuser(7L, 8L, "x".repeat(501)));
+
+        assertEquals("Le motif ne doit pas dépasser 500 caractères.", erreur.getMessage());
+        verifierRienDEnregistre();
+    }
+
+    @Test
+    void indemniserJusquAuPlafondMoinsLaFranchise() {
+        Sinistre sinistre = sinistre(StatutSinistre.ACCEPTE);
+
+        service.indemniser(7L, 8L, new BigDecimal("1850.00"));
+
+        assertEquals(StatutSinistre.INDEMNISE, sinistre.getStatut());
+        assertEquals(new BigDecimal("1850.00"), sinistre.getMontantIndemnisation());
+        HistoriqueStatutSinistre ligne = ligneEnregistree();
+        assertEquals(StatutSinistre.ACCEPTE, ligne.getAncienStatut());
+        assertEquals("1850,00 €", ligne.getCommentaire());
+    }
+
+    @Test
+    void unMontantAuDelaDuPlafondMoinsLaFranchiseEstRefuse() {
+        Sinistre sinistre = sinistre(StatutSinistre.ACCEPTE);
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.indemniser(7L, 8L, new BigDecimal("1850.01")));
+
+        assertEquals("Le montant dépasse le plafond de la garantie moins la franchise (1850,00 €).",
+                erreur.getMessage());
+        assertEquals(StatutSinistre.ACCEPTE, sinistre.getStatut());
+        assertNull(sinistre.getMontantIndemnisation());
+        verifierRienDEnregistre();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"0", "0.00", "-25.00"})
+    void unMontantAbsentNulOuNegatifEstRefuse(String montant) {
+        sinistre(StatutSinistre.ACCEPTE);
+        BigDecimal valeur = montant == null ? null : new BigDecimal(montant);
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.indemniser(7L, 8L, valeur));
+
+        assertEquals("Le montant de l'indemnisation doit être positif.", erreur.getMessage());
+        verifierRienDEnregistre();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "EN_ANALYSE, prendre, EN_ANALYSE",
+            "ACCEPTE, prendre, EN_ANALYSE",
+            "INDEMNISE, prendre, EN_ANALYSE",
+            "DECLARE, accepter, ACCEPTE",
+            "REFUSE, accepter, ACCEPTE",
+            "INDEMNISE, accepter, ACCEPTE",
+            "DECLARE, refuser, REFUSE",
+            "ACCEPTE, refuser, REFUSE",
+            "REFUSE, refuser, REFUSE",
+            "DECLARE, indemniser, INDEMNISE",
+            "EN_ANALYSE, indemniser, INDEMNISE",
+            "REFUSE, indemniser, INDEMNISE",
+            "INDEMNISE, indemniser, INDEMNISE"
+    })
+    void lesTransitionsHorsDuTableauSontInterdites(StatutSinistre statut, String action, StatutSinistre vers) {
+        Sinistre sinistre = sinistre(statut);
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class, () -> agir(action));
+
+        assertEquals("Transition impossible : " + statut + " → " + vers + ".", erreur.getMessage());
+        assertEquals(statut, sinistre.getStatut());
+        verifierRienDEnregistre();
+    }
+
+    private void agir(String action) {
+        switch (action) {
+            case "prendre" -> service.prendreEnCharge(7L, 8L);
+            case "accepter" -> service.accepter(7L, 8L);
+            case "refuser" -> service.refuser(7L, 8L, "Pièces non fournies.");
+            default -> service.indemniser(7L, 8L, new BigDecimal("100.00"));
+        }
+    }
+
+    @Test
+    void unSinistreInexistantEstSignale() {
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.accepter(99L, 8L));
+
+        assertEquals("Sinistre introuvable.", erreur.getMessage());
+        verifierRienDEnregistre();
+    }
+
+    @Test
+    void unAgentInconnuNePeutPasPrendreLeDossier() {
+        Sinistre sinistre = sinistre(StatutSinistre.DECLARE);
+
+        RegleMetierException erreur = assertThrows(RegleMetierException.class,
+                () -> service.prendreEnCharge(7L, 404L));
+
+        assertEquals("Agent introuvable.", erreur.getMessage());
+        assertNull(sinistre.getAgentTraitant());
+        verifierRienDEnregistre();
+    }
+
+    @Test
+    void parcoursCompletPrendreAccepterIndemniser() {
+        Sinistre sinistre = sinistre(StatutSinistre.DECLARE);
+
+        service.prendreEnCharge(7L, 8L);
+        service.accepter(7L, 8L);
+        service.indemniser(7L, 8L, new BigDecimal("600.00"));
+
+        assertEquals(StatutSinistre.INDEMNISE, sinistre.getStatut());
+        ArgumentCaptor<HistoriqueStatutSinistre> lignes = ArgumentCaptor.forClass(HistoriqueStatutSinistre.class);
+        verify(historiqueDao, times(3)).save(lignes.capture());
+        List<String> etapes = lignes.getAllValues().stream()
+                .map(l -> l.getAncienStatut() + "→" + l.getNouveauStatut())
+                .toList();
+        assertEquals(List.of("DECLARE→EN_ANALYSE", "EN_ANALYSE→ACCEPTE", "ACCEPTE→INDEMNISE"), etapes);
     }
 
     // --- pièces justificatives ---

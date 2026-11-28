@@ -5,3 +5,18 @@
 .navbar .navbar-text {
     white-space: nowrap;
 }
+
+/* Assistant : conversation défilante, bulles limitées en largeur, retours à la ligne du texte conservés. */
+.conversation-ia {
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+.message-ia {
+    max-width: 85%;
+}
+
+.message-ia-texte {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

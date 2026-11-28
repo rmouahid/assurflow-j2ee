@@ -212,6 +212,23 @@ Ils sont créés automatiquement au premier démarrage, sur une base vide (avec 
 | `client1@assurflow.fr` | `Client123!` | Client | David Moreau |
 | `client2@assurflow.fr` | `Client123!` | Client | Emma Garcia |
 | `client3@assurflow.fr` | `Client123!` | Client | Farid Benali |
+| `client4@assurflow.fr` | `Client123!` | Client | Lucas Bernard |
+| `client5@assurflow.fr` | `Client123!` | Client | Camille Dubois |
+| `client6@assurflow.fr` | `Client123!` | Client | Hugo Lambert |
+| `client7@assurflow.fr` | `Client123!` | Client | Léa Rousseau |
+| `client8@assurflow.fr` | `Client123!` | Client | Thomas Fontaine |
+| `client9@assurflow.fr` | `Client123!` | Client | Sarah Chevalier |
+| `client10@assurflow.fr` | `Client123!` | Client | Mathieu Girard |
+| `client11@assurflow.fr` | `Client123!` | Client | Inès Mercier |
+| `client12@assurflow.fr` | `Client123!` | Client | Julien Faure |
+| `client13@assurflow.fr` | `Client123!` | Client | Manon André |
+| `client14@assurflow.fr` | `Client123!` | Client | Antoine Lefèvre |
+| `client15@assurflow.fr` | `Client123!` | Client | Nora Haddad |
+
+Ils arrivent avec des données de démonstration (migration `V8__demo_donnees.sql`), datées par rapport
+au jour du premier lancement : 30 contrats dans tous les statuts (dont des renouvellements et des
+contrats à renouveler), leurs échéances sur 12 mois (payées, en attente, en retard, annulées) et
+20 sinistres à toutes les étapes, avec leur historique et des commentaires.
 
 ## Problèmes fréquents
 

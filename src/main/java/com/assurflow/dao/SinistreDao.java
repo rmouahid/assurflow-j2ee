@@ -36,6 +36,19 @@ public class SinistreDao extends HibernateGenericDao<Sinistre> {
     }
 
     /**
+     * Renvoie les sinistres des contrats du client {@code clientId}, du plus récemment
+     * déclaré au plus ancien, avec leur contrat déjà chargé, pour la fiche client de l'agent.
+     */
+    public List<Sinistre> findByClientAvecContrat(Long clientId) {
+        return em().createQuery(
+                        "SELECT s FROM Sinistre s JOIN FETCH s.contrat c WHERE c.client.id = :clientId"
+                                + " ORDER BY s.dateDeclaration DESC, s.id DESC",
+                        Sinistre.class)
+                .setParameter("clientId", clientId)
+                .getResultList();
+    }
+
+    /**
      * Renvoie les sinistres du contrat {@code contratId}, du plus récemment déclaré au
      * plus ancien, avec la garantie concernée déjà chargée.
      */

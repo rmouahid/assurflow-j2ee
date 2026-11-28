@@ -1,8 +1,10 @@
 package com.assurflow.dao;
 
 import com.assurflow.model.Contrat;
+import com.assurflow.model.StatutContrat;
 import com.assurflow.service.dto.ContratFiltre;
 import jakarta.persistence.TypedQuery;
+import java.time.LocalDate;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -26,6 +28,20 @@ public class ContratDao extends HibernateGenericDao<Contrat> {
     public List<Contrat> findByClient(Long clientId) {
         return em().createQuery(
                         "SELECT c FROM Contrat c WHERE c.client.id = :clientId"
+                                + " ORDER BY c.dateCreation DESC, c.id DESC",
+                        Contrat.class)
+                .setParameter("clientId", clientId)
+                .getResultList();
+    }
+
+    /**
+     * Renvoie les contrats du client {@code clientId}, du plus récent au plus ancien,
+     * avec leur type déjà chargé, pour la fiche client de l'agent.
+     */
+    public List<Contrat> findByClientAvecType(Long clientId) {
+        return em().createQuery(
+                        "SELECT c FROM Contrat c JOIN FETCH c.typeAssurance"
+                                + " WHERE c.client.id = :clientId"
                                 + " ORDER BY c.dateCreation DESC, c.id DESC",
                         Contrat.class)
                 .setParameter("clientId", clientId)
@@ -85,6 +101,19 @@ public class ContratDao extends HibernateGenericDao<Contrat> {
                 .setParameter("id", id)
                 .getResultStream()
                 .findFirst();
+    }
+
+    /**
+     * Contrats échus à expirer : {@code ACTIF} ou {@code SUSPENDU} dont la date de fin est
+     * passée ({@code dateFin < aujourdhui} ; un contrat qui finit aujourd'hui est encore valable).
+     */
+    public List<Contrat> findEchus(LocalDate aujourdhui) {
+        return em().createQuery(
+                        "SELECT c FROM Contrat c WHERE c.statut IN :statuts AND c.dateFin < :aujourdhui",
+                        Contrat.class)
+                .setParameter("statuts", List.of(StatutContrat.ACTIF, StatutContrat.SUSPENDU))
+                .setParameter("aujourdhui", aujourdhui)
+                .getResultList();
     }
 
     /** Renvoie le contrat qui renouvelle le contrat {@code contratOrigineId}, s'il existe. */

@@ -47,6 +47,11 @@ public class ContratService {
 
     static final String CONTRAT_INTROUVABLE = "Contrat introuvable.";
     static final String NON_MODIFIABLE = "Ce contrat ne peut plus être modifié.";
+    static final String STATUT_NON_RENOUVELABLE = "Seul un contrat actif ou expiré peut être renouvelé.";
+    static final String RENOUVELLEMENT_TROP_TOT =
+            "Un contrat actif ne peut être renouvelé qu'à moins de 60 jours de sa fin.";
+    static final String DEJA_RENOUVELE = "Ce contrat a déjà été renouvelé.";
+    static final String AUCUNE_GARANTIE_DISPONIBLE = "Aucune garantie de ce contrat n'est encore disponible.";
     static final String SEULES_GARANTIES = "Sur un contrat actif, seules les garanties peuvent être modifiées.";
     static final String MOTIF_OBLIGATOIRE = "Le motif est obligatoire (5 caractères minimum).";
     static final String MOTIF_TROP_LONG = "Le motif ne doit pas dépasser 500 caractères.";
@@ -172,6 +177,102 @@ public class ContratService {
     public boolean estRenouvelable(Contrat contrat, LocalDate aujourdhui) {
         return contrat.getStatut() == StatutContrat.ACTIF
                 && !contrat.getDateFin().isAfter(aujourdhui.plusDays(DELAI_RENOUVELLEMENT_JOURS));
+    }
+
+    /**
+     * Expire les contrats échus (conception 7.2) : chaque contrat {@code ACTIF} ou
+     * {@code SUSPENDU} dont la date de fin est passée devient {@code EXPIRE}, et ses
+     * échéances en attente datées après sa fin sont annulées. Tout se fait dans une seule
+     * transaction. Appelé au démarrage puis chaque nuit par {@code ExpirationListener}.
+     *
+     * @return le nombre de contrats expirés
+     */
+    public int expirerContratsEchus(LocalDate aujourdhui) {
+        return Tx.call(em -> {
+            int expires = 0;
+            for (Contrat c : contratDao.findEchus(aujourdhui)) {
+                boolean echu = (c.getStatut() == StatutContrat.ACTIF || c.getStatut() == StatutContrat.SUSPENDU)
+                        && c.getDateFin().isBefore(aujourdhui);
+                if (!echu) {
+                    continue;
+                }
+                verifierTransition(c.getStatut(), StatutContrat.EXPIRE);
+                c.setStatut(StatutContrat.EXPIRE);
+                paiementService.annulerEcheancesApres(c, c.getDateFin());
+                contratDao.save(c);
+                expires++;
+            }
+            return expires;
+        });
+    }
+
+    /**
+     * Indique si l'agent peut renouveler le contrat (conception 7.2 et 15) : {@code ACTIF}
+     * à moins de {@value #DELAI_RENOUVELLEMENT_JOURS} jours de sa fin, ou {@code EXPIRE},
+     * et pas déjà renouvelé. Sert au bouton « Renouveler » ; {@link #renouveler} revérifie.
+     */
+    public boolean peutEtreRenouvele(Contrat contrat, boolean dejaRenouvele, LocalDate aujourdhui) {
+        return !dejaRenouvele
+                && (contrat.getStatut() == StatutContrat.EXPIRE || estRenouvelable(contrat, aujourdhui));
+    }
+
+    /**
+     * Renouvelle un contrat : crée un nouveau contrat {@code EN_ATTENTE} lié à l'ancien
+     * ({@code contratOrigine}), pour le même client, le même type et la même fréquence, avec
+     * les garanties de l'ancien qui sont encore actives et disponibles pour le type, et une
+     * prime aux tarifs actuels. Il commence le lendemain de la fin de l'ancien (aujourd'hui
+     * si l'ancien est expiré) et dure un an. L'ancien contrat n'est pas modifié.
+     *
+     * @param agentId agent qui renouvelle ; devient l'agent du nouveau contrat
+     * @throws RegleMetierException statut non éligible, plus de 60 jours avant la fin, contrat
+     *                              déjà renouvelé, ou plus aucune garantie disponible
+     */
+    public Contrat renouveler(Long id, Long agentId) {
+        return renouveler(id, agentId, LocalDate.now());
+    }
+
+    Contrat renouveler(Long id, Long agentId, LocalDate aujourdhui) {
+        return Tx.call(em -> {
+            Contrat ancien = contratDao.findById(id)
+                    .orElseThrow(() -> new RegleMetierException(CONTRAT_INTROUVABLE));
+            StatutContrat statut = ancien.getStatut();
+            if (statut != StatutContrat.ACTIF && statut != StatutContrat.EXPIRE) {
+                throw new RegleMetierException(STATUT_NON_RENOUVELABLE);
+            }
+            if (statut == StatutContrat.ACTIF && !estRenouvelable(ancien, aujourdhui)) {
+                throw new RegleMetierException(RENOUVELLEMENT_TROP_TOT);
+            }
+            if (contratDao.findRenouvellement(id).isPresent()) {
+                throw new RegleMetierException(DEJA_RENOUVELE);
+            }
+            TypeAssurance type = typeDisponible(ancien.getTypeAssurance().getId());
+            Set<Garantie> garanties = new HashSet<>();
+            for (Garantie g : ancien.getGaranties()) {
+                if (g.isActif() && type.getGarantiesDisponibles().contains(g)) {
+                    garanties.add(g);
+                }
+            }
+            if (garanties.isEmpty()) {
+                throw new RegleMetierException(AUCUNE_GARANTIE_DISPONIBLE);
+            }
+            Utilisateur agent = agentId == null ? null : utilisateurDao.findById(agentId)
+                    .orElseThrow(() -> new RegleMetierException(AGENT_INTROUVABLE));
+
+            LocalDate debut = statut == StatutContrat.EXPIRE ? aujourdhui : ancien.getDateFin().plusDays(1);
+            Contrat nouveau = new Contrat();
+            nouveau.setNumero(contratDao.nextNumero());
+            nouveau.setClient(ancien.getClient());
+            nouveau.setTypeAssurance(type);
+            nouveau.setGaranties(garanties);
+            nouveau.setAgent(agent);
+            nouveau.setDateDebut(debut);
+            nouveau.setDateFin(debut.plusYears(1).minusDays(1));
+            nouveau.setPrime(calculerPrime(type, garanties));
+            nouveau.setFrequencePaiement(ancien.getFrequencePaiement());
+            nouveau.setStatut(StatutContrat.EN_ATTENTE);
+            nouveau.setContratOrigine(ancien);
+            return contratDao.save(nouveau);
+        });
     }
 
     /**

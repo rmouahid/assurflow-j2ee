@@ -5,6 +5,14 @@
     « Modifier » mène au formulaire de modification (EN_ATTENTE : tout ; ACTIF : les garanties).
 --%>
 <c:set var="actionUrl" value="${ctx}/agent/contrats/${contrat.id}"/>
+<%-- ${renouvelable} : calculé par ContratService.peutEtreRenouvele (actif à moins de 60 jours
+     de sa fin, ou expiré, et pas déjà renouvelé). --%>
+<c:if test="${renouvelable}">
+    <form method="post" action="${actionUrl}/renouveler" class="mb-2">
+        <%@ include file="/WEB-INF/views/common/_csrf.jsp" %>
+        <button type="submit" class="btn btn-primary w-100">Renouveler</button>
+    </form>
+</c:if>
 <c:if test="${contrat.statut == 'EN_ATTENTE' or contrat.statut == 'ACTIF'}">
     <a class="btn btn-outline-primary w-100 mb-2" href="${actionUrl}/modifier">
         ${contrat.statut == 'ACTIF' ? 'Modifier les garanties' : 'Modifier le contrat'}</a>
@@ -67,6 +75,8 @@
         </details>
     </c:when>
     <c:otherwise>
-        <p class="text-body-secondary mb-0">Aucune action possible : le contrat est terminé.</p>
+        <c:if test="${not renouvelable}">
+            <p class="text-body-secondary mb-0">Aucune action possible : le contrat est terminé.</p>
+        </c:if>
     </c:otherwise>
 </c:choose>

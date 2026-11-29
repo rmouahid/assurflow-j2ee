@@ -2,17 +2,66 @@
 
 [![CI](https://github.com/rmouahid/assurflow-j2ee/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/rmouahid/assurflow-j2ee/actions/workflows/ci.yml)
 
-Plateforme web de gestion d'assurance : clients, contrats, garanties,
-sinistres, paiements, assistant IA et tableau de bord.
-Projet J2EE (ING2 GSI, 2026-2027).
+AssurFlow est une plateforme web de gestion d'assurance. Les clients y souscrivent des contrats,
+déclarent et suivent leurs sinistres. Les agents traitent les demandes, les paiements et les
+indemnisations, et l'administrateur pilote l'activité avec des statistiques et une synthèse IA.
 
-Stack : Java 21, Servlets/JSP, Hibernate 6, JDBC, PostgreSQL 16, Flyway,
-Apache Tomcat 10.1, Bootstrap 5, Chart.js.
+![Traitement d'un sinistre par un agent](docs/captures/07-agent-traitement-sinistre.png)
 
+Projet J2EE (ING2 GSI, 2026-2027), lançable en une commande :
+
+```bash
+git clone https://github.com/rmouahid/assurflow-j2ee.git && cd assurflow-j2ee
+cp .env.example .env && docker compose up --build
+```
+
+Puis ouvrir <http://localhost:8080/> et se connecter avec un des [comptes de démo](#comptes-de-démo).
 La version Spring Boot vit dans le dépôt
 [assurflow-spring](https://github.com/rmouahid/assurflow-spring).
 
-> **Projet en construction.** Les captures d'écran arriveront en fin de projet.
+## Fonctionnalités
+
+| Rôle | Ce qu'il peut faire |
+|---|---|
+| **Visiteur** | Créer un compte client (numéro `CLI-…` attribué, saisies validées côté serveur). |
+| **Client** | Modifier son profil et son mot de passe ; demander un contrat en choisissant ses garanties, avec estimation de la prime ; consulter ses contrats, ses paiements et ses échéances ; déclarer un sinistre, déposer les pièces justificatives (PDF, JPG, PNG) et suivre son traitement ; retrouver toutes ses demandes ; interroger l'assistant IA sur ses propres données. |
+| **Agent** | Rechercher les clients et consulter leur fiche ; créer, valider, suspendre, résilier et renouveler les contrats ; enregistrer les paiements ; traiter les sinistres (prise en charge, acceptation, refus motivé, indemnisation plafonnée, commentaires internes ou visibles du client) ; gérer les garanties ; tableau de bord statistique. |
+| **Administrateur** | Gérer les comptes et les rôles (création, désactivation) ; créer des types d'assurance et leurs garanties sans écrire de code ; statistiques globales, indicateurs financiers et de performance ; synthèse IA de l'activité. |
+
+## Captures d'écran
+
+Prises sur une base fraîche, avec les seules données de démonstration.
+
+| | |
+|---|---|
+| ![Accueil](docs/captures/01-accueil.png) **Accueil** | ![Demande de contrat](docs/captures/03-souscription.png) **Client** : demande de contrat et estimation de la prime |
+| ![Déclaration de sinistre](docs/captures/06-declaration-sinistre.png) **Client** : déclaration d'un sinistre | ![Suivi du sinistre](docs/captures/02-client-suivi-sinistre.png) **Client** : suivi du sinistre et de son historique |
+| ![Assistant](docs/captures/08-assistant.png) **Client** : assistant IA (ici sans clé API) | ![Liste des sinistres](docs/captures/04-agent-sinistres.png) **Agent** : sinistres à traiter |
+| ![Fiche contrat](docs/captures/05-agent-fiche-contrat.png) **Agent** : fiche d'un contrat et ses échéances | ![Statistiques agent](docs/captures/09-agent-statistiques.png) **Agent** : tableau de bord |
+| ![Utilisateurs](docs/captures/10-admin-utilisateurs.png) **Admin** : comptes et rôles | ![Statistiques globales](docs/captures/11-admin-statistiques.png) **Admin** : statistiques globales et synthèse IA |
+
+## Architecture
+
+Application MVC en couches, packagée en WAR pour Tomcat :
+
+```text
+navigateur ─► filtres (UTF-8, CSRF, EntityManager par requête, authentification et rôles)
+           ─► controller  servlets : lisent la requête, valident, appellent un service, choisissent la vue
+           ─► validation  un validateur par formulaire (champ → message d'erreur)
+           ─► service     règles métier, transitions de statut, transactions
+           ─► dao         Hibernate 6 (DAO générique + un DAO par entité) ; StatistiqueDao en JDBC
+           ─► PostgreSQL 16, schéma versionné par Flyway
+vues : JSP sous WEB-INF/views/{common,client,agent,admin}, Bootstrap 5, Chart.js
+ai   : client « Chat Completions » (Groq par défaut), outils limités au client connecté
+```
+
+- **Hibernate** porte le modèle (entités JPA, relations, transactions) ; **JDBC** sert aux
+  statistiques, écrites en SQL d'agrégation.
+- Sécurité : mots de passe hachés (BCrypt), jeton CSRF sur tous les formulaires, contrôle de rôle
+  par URL, pièces vérifiées sur leurs premiers octets, clé d'IA jamais journalisée.
+
+Stack : Java 21, Servlets/JSP, Hibernate 6, JDBC, PostgreSQL 16, Flyway,
+Apache Tomcat 10.1, Bootstrap 5, Chart.js.
 
 ## Lancer l'application
 
@@ -175,7 +224,7 @@ C:\chemin\vers\tomcat\bin\startup.bat
 
 Ouvrir <http://localhost:8080/assurflow/>. Le nom du fichier fixe l'adresse : `assurflow.war` donne
 `/assurflow/`. Au premier démarrage, les logs de Tomcat (`logs/catalina.out`) indiquent
-`Migrations appliquées : 7`.
+`Migrations appliquées : 8`.
 
 Pour arrêter Tomcat : `bin/shutdown.sh` (ou `bin\shutdown.bat`). Après une modification du code,
 reconstruire avec `mvn -B package` et recopier le fichier `assurflow.war` : Tomcat redéploie
@@ -294,4 +343,16 @@ et la page répond 404. Installer Tomcat 10.1.
 
 - [Document de conception et d'organisation](docs/conception/2026-10-23-design.md)
 - [Diagramme de classes](docs/conception/diagramme-classes.md) ([version PNG](docs/conception/diagramme-classes.png))
+- [Scénario de la démonstration finale](docs/demo.md)
+- [Journal des modifications](CHANGELOG.md)
 - [Règles de contribution](CONTRIBUTING.md)
+
+## Équipe
+
+| Membre | GitHub |
+|---|---|
+| Rayân Mouahid (chef de projet) | [rmouahid](https://github.com/rmouahid) |
+| Ayman Hafid | [Amon0515](https://github.com/Amon0515) |
+| Sofiane Hoummass | [sofianehms](https://github.com/sofianehms) |
+| Hicham Tougri | [HichamTougri](https://github.com/HichamTougri) |
+| cryyterium | [cryyterium](https://github.com/cryyterium) |

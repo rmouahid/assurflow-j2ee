@@ -3,6 +3,13 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.0.1] — 2026-11-29
+
+### Corrections
+
+- Administrateur : le formulaire de création et de modification d'un type d'assurance renvoyait une
+  erreur 500 (apostrophe dans une expression EL de la JSP) (#137).
+
 ## [1.0.0] — 2026-11-28
 
 Première version complète d'AssurFlow en J2EE (servlets, JSP, Hibernate et JDBC sur PostgreSQL),
@@ -63,4 +70,5 @@ gelée avant la reprise en Spring Boot.
 - Document de conception, diagramme de classes, README (lancement avec ou sans Docker, problèmes fréquents),
   scénario de la démonstration finale.
 
+[1.0.1]: https://github.com/rmouahid/assurflow-j2ee/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/rmouahid/assurflow-j2ee/releases/tag/v1.0.0

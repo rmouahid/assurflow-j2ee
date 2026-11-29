@@ -1,7 +1,11 @@
 <%@ page contentType="text/html;charset=UTF-8" %>
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <%@ taglib prefix="fn" uri="jakarta.tags.functions" %>
-<c:set var="titre" value="${empty type ? 'Nouveau type d\'assurance' : 'Modifier le type d\'assurance'}"/>
+<%-- Pas d'apostrophe dans une expression EL placée dans un attribut : Jasper retire le \' avant l'EL. --%>
+<c:choose>
+    <c:when test="${empty type}"><c:set var="titre" value="Nouveau type d'assurance"/></c:when>
+    <c:otherwise><c:set var="titre" value="Modifier le type d'assurance"/></c:otherwise>
+</c:choose>
 <%@ include file="/WEB-INF/views/common/_entete.jsp" %>
 <%--
     Création et modification d'un type d'assurance (TypesAssuranceServlet).
